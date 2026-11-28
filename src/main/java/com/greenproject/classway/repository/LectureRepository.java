@@ -7,10 +7,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface LectureRepository extends JpaRepository<Lecture, Integer> {
     // 클래스의 강의 전체 (챕터 번호는 클래스마다 겹쳐서, 강의에 적힌 클래스 번호로 찾음)
     List<Lecture> findByClassIdOrderBySortOrderAsc(Integer classId);
+
+    // 강의 번호만으로 찾으면 다른 클래스 강의가 열려서 클래스 번호도 같이 확인
+    @Query("SELECT l FROM Lecture l WHERE l.classId = :classId AND l.lectureId = :lectureId")
+    Optional<Lecture> findClassLecture(@Param("classId") Integer classId, @Param("lectureId") Integer lectureId);
 
     // 특정 클래스에서 특정 챕터 번호들에 속한 강의 전체 삭제
     @Modifying

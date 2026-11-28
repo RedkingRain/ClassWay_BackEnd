@@ -2,6 +2,7 @@ package com.greenproject.classway.controller;
 
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.StudyDashboardResponse;
+import com.greenproject.classway.dto.StudyLectureResponse;
 import com.greenproject.classway.service.StudyService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,6 +21,14 @@ public class StudyController {
     @GetMapping("/{classId}")
     public ResponseEntity<ApiResponse<StudyDashboardResponse>> getDashboard(@PathVariable Integer classId) {
         StudyDashboardResponse result = studyService.getDashboard(classId);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "강의 컨텐츠 조회 API", description = "구매자, 클래스 강사, 관리자만. 강의 본문, 영상 주소, 이전/다음 강의, 오른쪽 강의 목록")
+    @GetMapping("/{classId}/lectures/{lectureId}")
+    public ResponseEntity<ApiResponse<StudyLectureResponse>> getLecture(@PathVariable Integer classId,
+                                                                        @PathVariable Integer lectureId) {
+        StudyLectureResponse result = studyService.getLecture(classId, lectureId);
         return ResponseEntity.ok(ApiResponse.ok(result));
     }
 
