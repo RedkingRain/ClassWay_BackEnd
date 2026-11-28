@@ -24,8 +24,16 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.core.context.SecurityContextHolder;
+import com.greenproject.classway.entity.ClassSchedule;
+import com.greenproject.classway.exceptions.InvalidStateException;
+import com.greenproject.classway.global.ClassStatus;
+import com.greenproject.classway.global.FileStatus;
+import com.greenproject.classway.global.ScheduleStatus;
+import com.greenproject.classway.repository.ClassScheduleRepository;
+import com.greenproject.classway.repository.StudyPostFileRepository;
 
-
+import java.util.HashSet;
+import java.util.Set;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,21 +48,23 @@ public class StudyService {
     private final ClassChapterRepository classChapterRepository;
     private final LectureRepository lectureRepository;
     private final StudyPostRepository studyPostRepository;
+    private final ClassScheduleRepository classScheduleRepository;
+    private final StudyPostFileRepository studyPostFileRepository;
 
     // 수업이 끝난(COMPLETED) 수강생도 공지와 자료는 계속 볼 수 있게 함
     private static final List<ReservationStatus> STUDY_STATUSES =
             List.of(ReservationStatus.RESERVED, ReservationStatus.COMPLETED);
 
+    // 취소(CANCELED), 끝난(DONE) 회차는 강사 상단 날짜에서 뺌
+    private static final List<ScheduleStatus> LIVE_SCHEDULE_STATUSES =
+            List.of(ScheduleStatus.OPEN, ScheduleStatus.FULL);
+
 
     @Transactional(readOnly = true)
     public StudyDashboardResponse getDashboard(Integer classId) {
-        String loginEmail = SecurityContextHolder.getContext().getAuthentication().getName();
-        User loginUser = userRepository.findByEmail(loginEmail)
-                .orElseThrow(() -> new UnauthenticatedException("로그인이 필요합니다."));
+        User loginUser = getLoginUser();
 
-        // 공개 상태는 따지지 않음: 비공개로 바뀐 뒤에도 산 사람은 들어와야 함
-        ClassEntity clazz = classEntityRepository.findById(classId)
-                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+        ClassEntity clazz = findClass(classId);
 
         checkStudyAccess(clazz, loginUser);
         boolean isTutor = isClassTutor(clazz, loginUser);
@@ -63,7 +73,9 @@ public class StudyService {
         LocalDateTime nextScheduleAt = null;
         if (clazz.getClassType() == ClassType.ONLINE) {
             chapterInfos = getChapterInfos(classId);
-        } else if (!isTutor) {
+        } else if (isTutor) {
+            nextScheduleAt = findClassNextScheduleAt(classId);
+        } else {
             nextScheduleAt = findNextScheduleAt(classId, loginUser.getId());
         }
 
@@ -71,6 +83,7 @@ public class StudyService {
                 .classId(clazz.getClassId())
                 .title(clazz.getTitle())
                 .classType(clazz.getClassType().name())
+                .status(clazz.getStatus().name())
                 .thumbnailUrl(clazz.getThumbnailUrl())
                 .tutorNickname(clazz.getTutor().getUser().getNickname())
                 .address(clazz.getAddress())
@@ -79,6 +92,33 @@ public class StudyService {
                 .chapters(chapterInfos)
                 .posts(getPostInfos(classId))
                 .build();
+    }
+
+    // 강사가 채운 컨텐츠를 관리자에게 검토 요청 (DRAFT -> PENDING)
+    @Transactional
+    public void requestApproval(Integer classId) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+
+        if (!isClassTutor(clazz, loginUser)) {
+            throw new AuthorizationFailureException("클래스를 만든 강사만 승인 요청할 수 있습니다.");
+        }
+        if (clazz.getStatus() != ClassStatus.DRAFT) {
+            throw new InvalidStateException("임시 저장 상태의 클래스만 승인 요청할 수 있습니다.");
+        }
+        clazz.setStatus(ClassStatus.PENDING);
+    }
+
+    private User getLoginUser() {
+        String loginEmail = SecurityContextHolder.getContext().getAuthentication().getName();
+        return userRepository.findByEmail(loginEmail)
+                .orElseThrow(() -> new UnauthenticatedException("로그인이 필요합니다."));
+    }
+
+    // 공개 상태는 따지지 않음: 비공개로 바뀐 뒤에도 산 사람과 강사는 들어와야 함
+    private ClassEntity findClass(Integer classId) {
+        return classEntityRepository.findById(classId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
     }
 
     // 클래스 강사, 관리자, 수강생만 통과
@@ -109,11 +149,13 @@ public class StudyService {
         for (ClassChapter chapter : chapters) {
             List<StudyDashboardResponse.LectureInfo> lectureInfos = new ArrayList<>();
             for (Lecture lecture : lectures) {
-                if (lecture.getChapter().getChapterId().equals(chapter.getChapterId())) {
+                // 연관 챕터를 거치면 강의마다 챕터 조회가 생겨서 강의에 있는 번호를 바로 씀
+                if (lecture.getChapterId().equals(chapter.getChapterId())) {
                     lectureInfos.add(StudyDashboardResponse.LectureInfo.builder()
                             .lectureId(lecture.getLectureId())
                             .title(lecture.getTitle())
                             .durationMinutes(toMinutes(lecture.getDurationSec()))
+                            .hasContent(hasContent(lecture))
                             .build());
                 }
             }
@@ -126,6 +168,13 @@ public class StudyService {
         return chapterInfos;
     }
 
+    // 커리큘럼 저장(PATCH /tutor/{classId}/chapter)은 제목과 시간만 넣어서 영상, 본문이 빈 강의가 생김
+    private boolean hasContent(Lecture lecture) {
+        boolean hasVideo = lecture.getVideoUrl() != null && !lecture.getVideoUrl().isBlank();
+        boolean hasBody = lecture.getContent() != null && !lecture.getContent().isBlank();
+        return hasVideo || hasBody;
+    }
+
     private LocalDateTime findNextScheduleAt(Integer classId, Integer userId) {
         List<LocalDateTime> startTimes = reservationRepository.findNextScheduleStartAt(
                 userId, classId, STUDY_STATUSES, LocalDateTime.now(), PageRequest.of(0, 1));
@@ -135,18 +184,43 @@ public class StudyService {
         return startTimes.get(0);
     }
 
+    private LocalDateTime findClassNextScheduleAt(Integer classId) {
+        List<ClassSchedule> schedules = classScheduleRepository.findUpcomingSchedules(
+                classId, LocalDateTime.now(), LIVE_SCHEDULE_STATUSES);
+        if (schedules.isEmpty()) {
+            return null;
+        }
+        return schedules.get(0).getStartAt();
+    }
+
     private List<StudyDashboardResponse.PostInfo> getPostInfos(Integer classId) {
+        List<StudyPost> posts = studyPostRepository.findBoardList(classId, StudyPostType.NOTICE);
+        Set<Integer> postIdsWithFile = findPostIdsWithFile(posts);
+
         List<StudyDashboardResponse.PostInfo> postInfos = new ArrayList<>();
-        for (StudyPost post : studyPostRepository.findBoardList(classId, StudyPostType.NOTICE)) {
+        for (StudyPost post : posts) {
             postInfos.add(StudyDashboardResponse.PostInfo.builder()
                     .postId(post.getPostId())
                     .type(post.getType().name())
                     .title(post.getTitle())
                     .createdAt(post.getCreatedAt())
                     .viewCount(post.getViewCount())
+                    .hasAttachment(postIdsWithFile.contains(post.getPostId()))
                     .build());
         }
         return postInfos;
+    }
+
+    private Set<Integer> findPostIdsWithFile(List<StudyPost> posts) {
+        // 게시물이 없으면 쿼리를 보내지 않음
+        if (posts.isEmpty()) {
+            return new HashSet<>();
+        }
+        List<Integer> postIds = new ArrayList<>();
+        for (StudyPost post : posts) {
+            postIds.add(post.getPostId());
+        }
+        return new HashSet<>(studyPostFileRepository.findPostIdsWithFile(postIds, FileStatus.ACTIVE));
     }
 
     private Integer toMinutes(Integer seconds) {

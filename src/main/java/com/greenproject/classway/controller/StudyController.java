@@ -7,10 +7,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "ClassWay 클래스 학습 API", description = "클래스 학습 페이지(강의실) API 모듈입니다.")
 @RestController
@@ -24,5 +21,12 @@ public class StudyController {
     public ResponseEntity<ApiResponse<StudyDashboardResponse>> getDashboard(@PathVariable Integer classId) {
         StudyDashboardResponse result = studyService.getDashboard(classId);
         return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "클래스 승인 요청 API", description = "클래스를 만든 강사만. DRAFT 상태일 때 PENDING으로 바꿈")
+    @PatchMapping("/{classId}/approval-request")
+    public ResponseEntity<ApiResponse<Void>> requestApproval(@PathVariable Integer classId) {
+        studyService.requestApproval(classId);
+        return ResponseEntity.ok(ApiResponse.ok());
     }
 }
