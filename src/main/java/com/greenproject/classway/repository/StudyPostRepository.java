@@ -30,6 +30,10 @@ public interface StudyPostRepository extends JpaRepository<StudyPost, Integer> {
     @Query("UPDATE StudyPost p SET p.viewCount = p.viewCount + 1 WHERE p.postId = :postId")
     int increaseViewCount(@Param("postId") Integer postId);
 
+    // 조회수 칸 값: 동시에 연 사람 수까지 반영된 숫자를 돌려주려고 DB에서 새로 읽음
+    @Query("SELECT p.viewCount FROM StudyPost p WHERE p.postId = :postId")
+    Integer findViewCount(@Param("postId") Integer postId);
+
     // 삭제 요청 번호가 모두 이 클래스 게시물인지 개수로 확인
     @Query("SELECT COUNT(p) FROM StudyPost p WHERE p.clazz.classId = :classId AND p.postId IN :postIds")
     long countClassPosts(@Param("classId") Integer classId, @Param("postIds") List<Integer> postIds);

@@ -240,7 +240,7 @@ public class StudyService {
                 .tutorNickname(clazz.getTutor().getUser().getNickname())
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
-                .viewCount(post.getViewCount() + 1)
+                .viewCount(studyPostRepository.findViewCount(postId))
                 .isTutor(isClassTutor(clazz, loginUser))
                 .files(fileInfos)
                 .build();
