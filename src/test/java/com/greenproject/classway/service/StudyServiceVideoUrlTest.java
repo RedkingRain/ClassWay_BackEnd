@@ -15,6 +15,8 @@ class StudyServiceVideoUrlTest {
         assertTrue(StudyService.isAllowedVideoUrl("https://youtu.be/dQw4w9WgXcQ?si=abc"));
         assertTrue(StudyService.isAllowedVideoUrl("https://vimeo.com/76979871"));
         assertTrue(StudyService.isAllowedVideoUrl("HTTPS://WWW.YOUTUBE.COM/watch?v=dQw4w9WgXcQ"));
+        assertTrue(StudyService.isAllowedVideoUrl("https://vimeo.com/76979871/abc123def0"));
+        assertTrue(StudyService.isAllowedVideoUrl("https://vimeo.com/76979871?h=abc123def0"));
     }
 
     @Test
@@ -28,5 +30,7 @@ class StudyServiceVideoUrlTest {
         assertFalse(StudyService.isAllowedVideoUrl("javascript:alert(1)"));
         assertFalse(StudyService.isAllowedVideoUrl("ftp://youtu.be/dQw4w9WgXcQ"));
         assertFalse(StudyService.isAllowedVideoUrl("유튜브 주소 아님"));
+        assertFalse(StudyService.isAllowedVideoUrl("https://vimeo.com/76979871/abc/def"));
+        assertFalse(StudyService.isAllowedVideoUrl("https://vimeo.com/76979871?h=a-b"));
     }
 }
