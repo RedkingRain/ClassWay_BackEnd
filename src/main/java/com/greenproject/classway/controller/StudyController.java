@@ -36,14 +36,6 @@ public class StudyController {
         return ResponseEntity.ok(ApiResponse.ok(result));
     }
 
-    @Operation(summary = "강의 컨텐츠 등록 API", description = "클래스를 만든 강사만, 온라인 클래스만. 새 강의 번호를 돌려줌")
-    @PostMapping("/{classId}/lectures")
-    public ResponseEntity<ApiResponse<Integer>> createLecture(@PathVariable Integer classId,
-                                                              @Valid @RequestBody StudyLectureSaveRequest request) {
-        Integer lectureId = studyService.createLecture(classId, request);
-        return ResponseEntity.ok(ApiResponse.ok(lectureId));
-    }
-
     @Operation(summary = "강의 컨텐츠 수정 API", description = "클래스를 만든 강사만. 챕터를 바꾸면 새 챕터 맨 끝으로 감")
     @PutMapping("/{classId}/lectures/{lectureId}")
     public ResponseEntity<ApiResponse<Void>> updateLecture(@PathVariable Integer classId,

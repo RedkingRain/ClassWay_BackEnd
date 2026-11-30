@@ -145,7 +145,6 @@ public class StudyService {
 
         return StudyLectureResponse.builder()
                 .chapterId(lecture.getChapterId())
-                .chapterTitle(chapterTitle)
                 .classId(clazz.getClassId())
                 .classTitle(clazz.getTitle())
                 .chapterTitle(chapterTitle)
@@ -161,20 +160,6 @@ public class StudyService {
                 .nextLecture(nextLecture)
                 .chapters(chapterInfos)
                 .build();
-    }
-
-    @Transactional
-    public Integer createLecture(Integer classId, StudyLectureSaveRequest request) {
-        checkLectureManage(classId);
-        String safeContent = validateLectureRequest(classId, request);
-
-        Lecture lecture = new Lecture();
-        lecture.setClassId(classId);
-        lecture.setChapterId(request.getChapterId());
-        // 강의 순서는 챕터마다 1부터라 그 챕터의 맨 끝에 붙임
-        lecture.setSortOrder(lectureRepository.findMaxSortOrder(classId, request.getChapterId()) + 1);
-        applyLectureRequest(lecture, request, safeContent);
-        return lectureRepository.save(lecture).getLectureId();
     }
 
     @Transactional
