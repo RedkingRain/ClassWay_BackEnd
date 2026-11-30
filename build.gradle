@@ -46,6 +46,9 @@ dependencies {
 
 	// Swagger(스프링 자동 문서화)
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1'
+
+	// 강의 본문 HTML 정화 (허용한 태그만 남김)
+	implementation 'org.jsoup:jsoup:1.18.3'
 }
 
 tasks.named('test') {
