@@ -1,6 +1,7 @@
 package com.greenproject.classway.service;
 
 import com.greenproject.classway.dto.StudyDashboardResponse;
+import com.greenproject.classway.dto.StudyLectureResponse;
 import com.greenproject.classway.entity.ClassChapter;
 import com.greenproject.classway.entity.ClassEntity;
 import com.greenproject.classway.entity.Lecture;
@@ -91,6 +92,59 @@ public class StudyService {
                 .isTutor(isTutor)
                 .chapters(chapterInfos)
                 .posts(getPostInfos(classId))
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public StudyLectureResponse getLecture(Integer classId, Integer lectureId) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+
+        // 강의를 찾기 전에 막아야 미구매자가 강의 번호로 존재 여부를 알 수 없음
+        checkStudyAccess(clazz, loginUser);
+
+        Lecture lecture = lectureRepository.findClassLecture(classId, lectureId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+
+        List<StudyDashboardResponse.ChapterInfo> chapterInfos = getChapterInfos(classId);
+
+        // 챕터가 바뀌어도 이전/다음 강의가 이어지도록 강의를 한 줄로 모음
+        List<StudyDashboardResponse.LectureInfo> allLectures = new ArrayList<>();
+        int currentIndex = -1;
+        String chapterTitle = null;
+        for (StudyDashboardResponse.ChapterInfo chapter : chapterInfos) {
+            for (StudyDashboardResponse.LectureInfo info : chapter.getLectures()) {
+                if (info.getLectureId().equals(lectureId)) {
+                    currentIndex = allLectures.size();
+                    chapterTitle = chapter.getTitle();
+                }
+                allLectures.add(info);
+            }
+        }
+
+        StudyDashboardResponse.LectureInfo prevLecture = null;
+        StudyDashboardResponse.LectureInfo nextLecture = null;
+        if (currentIndex > 0) {
+            prevLecture = allLectures.get(currentIndex - 1);
+        }
+        if (currentIndex != -1 && currentIndex < allLectures.size() - 1) {
+            nextLecture = allLectures.get(currentIndex + 1);
+        }
+
+        return StudyLectureResponse.builder()
+                .classId(clazz.getClassId())
+                .classTitle(clazz.getTitle())
+                .chapterTitle(chapterTitle)
+                .lectureId(lecture.getLectureId())
+                .title(lecture.getTitle())
+                .tutorNickname(clazz.getTutor().getUser().getNickname())
+                .durationMinutes(toMinutes(lecture.getDurationSec()))
+                .videoUrl(lecture.getVideoUrl())
+                .content(lecture.getContent())
+                .isTutor(isClassTutor(clazz, loginUser))
+                .prevLecture(prevLecture)
+                .nextLecture(nextLecture)
+                .chapters(chapterInfos)
                 .build();
     }
 
