@@ -32,7 +32,14 @@ import com.greenproject.classway.global.FileStatus;
 import com.greenproject.classway.global.ScheduleStatus;
 import com.greenproject.classway.repository.ClassScheduleRepository;
 import com.greenproject.classway.repository.StudyPostFileRepository;
-
+import com.greenproject.classway.dto.StudyLectureSaveRequest;
+import com.greenproject.classway.entity.ClassChapterId;
+import com.greenproject.classway.repository.ClassImageFileRepository;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.safety.Safelist;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.HashSet;
 import java.util.Set;
 import java.time.LocalDateTime;
@@ -49,6 +56,7 @@ public class StudyService {
     private final ClassChapterRepository classChapterRepository;
     private final LectureRepository lectureRepository;
     private final StudyPostRepository studyPostRepository;
+    private final ClassImageFileRepository classImageFileRepository;
     private final ClassScheduleRepository classScheduleRepository;
     private final StudyPostFileRepository studyPostFileRepository;
 
@@ -59,6 +67,10 @@ public class StudyService {
     // 취소(CANCELED), 끝난(DONE) 회차는 강사 상단 날짜에서 뺌
     private static final List<ScheduleStatus> LIVE_SCHEDULE_STATUSES =
             List.of(ScheduleStatus.OPEN, ScheduleStatus.FULL);
+
+    private static final List<String> YOUTUBE_HOSTS = List.of("youtube.com", "www.youtube.com", "m.youtube.com");
+    private static final List<String> VIMEO_HOSTS = List.of("vimeo.com", "www.vimeo.com");
+    private static final String VIDEO_URL_MESSAGE = "올바른 영상 주소가 아닙니다. YouTube, Vimeo 주소만 등록할 수 있습니다.";
 
 
     @Transactional(readOnly = true)
@@ -132,6 +144,7 @@ public class StudyService {
         }
 
         return StudyLectureResponse.builder()
+                .chapterId(lecture.getChapterId())
                 .classId(clazz.getClassId())
                 .classTitle(clazz.getTitle())
                 .chapterTitle(chapterTitle)
@@ -139,6 +152,7 @@ public class StudyService {
                 .title(lecture.getTitle())
                 .tutorNickname(clazz.getTutor().getUser().getNickname())
                 .durationMinutes(toMinutes(lecture.getDurationSec()))
+                .durationSec(lecture.getDurationSec())
                 .videoUrl(lecture.getVideoUrl())
                 .content(lecture.getContent())
                 .isTutor(isClassTutor(clazz, loginUser))
@@ -146,6 +160,40 @@ public class StudyService {
                 .nextLecture(nextLecture)
                 .chapters(chapterInfos)
                 .build();
+    }
+
+    @Transactional
+    public void updateLecture(Integer classId, Integer lectureId, StudyLectureSaveRequest request) {
+        checkLectureManage(classId);
+        Lecture lecture = lectureRepository.findClassLecture(classId, lectureId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+        String safeContent = validateLectureRequest(classId, request);
+
+        if (!lecture.getChapterId().equals(request.getChapterId())) {
+            // 챕터를 바꾸기 전에 순서를 구해야 함 (바꾼 뒤 조회하면 이 강의의 예전 순서까지 최댓값에 섞임)
+            int lastOrder = lectureRepository.findMaxSortOrder(classId, request.getChapterId());
+            lecture.setChapterId(request.getChapterId());
+            lecture.setSortOrder(lastOrder + 1);
+        }
+        applyLectureRequest(lecture, request, safeContent);
+    }
+
+    @Transactional
+    public void deleteLectures(Integer classId, List<Integer> lectureIds) {
+        checkLectureManage(classId);
+        if (lectureIds == null || lectureIds.isEmpty()) {
+            throw new InvalidStateException("삭제할 강의를 선택해주세요.");
+        }
+        // 같은 번호가 두 번 오면 아래 개수 비교가 틀어져서 하나로 합침
+        List<Integer> uniqueIds = new ArrayList<>(new HashSet<>(lectureIds));
+
+        // 다른 클래스 강의 번호가 하나라도 섞이면 아무것도 지우지 않음
+        if (lectureRepository.countClassLectures(classId, uniqueIds) != uniqueIds.size()) {
+            throw new ResourceNotFoundException("존재하지 않는 강의입니다.");
+        }
+        // 이미지 행이 강의를 가리키고 있어서 먼저 지워야 강의가 지워짐
+        classImageFileRepository.deleteByLectureIdIn(uniqueIds);
+        lectureRepository.deleteByClassIdAndLectureIdIn(classId, uniqueIds);
     }
 
     // 강사가 채운 컨텐츠를 관리자에게 검토 요청 (DRAFT -> PENDING)
@@ -188,6 +236,104 @@ public class StudyService {
         if (reservationCount == 0) {
             throw new AuthorizationFailureException("수강 중인 회원만 볼 수 있습니다.");
         }
+    }
+
+    // 강의 등록, 수정, 삭제는 클래스를 만든 강사만
+    private void checkLectureManage(Integer classId) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+
+        if (!isClassTutor(clazz, loginUser)) {
+            throw new AuthorizationFailureException("클래스를 만든 강사만 강의를 관리할 수 있습니다.");
+        }
+        if (clazz.getClassType() != ClassType.ONLINE) {
+            throw new InvalidStateException("온라인 클래스만 강의를 등록할 수 있습니다.");
+        }
+        if (clazz.getStatus() == ClassStatus.PENDING) {
+            throw new InvalidStateException("관리자 검토 대기 상태의 클래스는 수정할 수 없습니다.");
+        }
+        if (clazz.getStatus() == ClassStatus.STOPPED) {
+            throw new AuthorizationFailureException("판매 중지 상태의 클래스는 수정할 수 없습니다.");
+        }
+    }
+
+    // 등록, 수정 공통 검사. 정화한 본문을 돌려줌
+    private String validateLectureRequest(Integer classId, StudyLectureSaveRequest request) {
+        if (!isAllowedVideoUrl(request.getVideoUrl())) {
+            throw new InvalidStateException(VIDEO_URL_MESSAGE);
+        }
+        // 챕터 번호는 클래스마다 1부터라 클래스 번호와 같이 찾아야 다른 클래스 챕터에 붙지 않음
+        if (!classChapterRepository.existsById(new ClassChapterId(classId, request.getChapterId()))) {
+            throw new ResourceNotFoundException("존재하지 않는 챕터입니다.");
+        }
+        // 화면 DOMPurify만 믿지 않고 저장 전에 script 같은 위험한 태그를 지움 (s, hr은 Tiptap 취소선, 구분선이라 추가)
+        String safeContent = Jsoup.clean(request.getContent(), "", Safelist.relaxed().addTags("s", "hr"),
+                new Document.OutputSettings().prettyPrint(false));
+        if (Jsoup.parse(safeContent).text().isBlank()) {
+            throw new InvalidStateException("내용을 입력해주세요.");
+        }
+        return safeContent;
+    }
+
+    private void applyLectureRequest(Lecture lecture, StudyLectureSaveRequest request, String safeContent) {
+        lecture.setTitle(request.getTitle().trim());
+        lecture.setVideoUrl(request.getVideoUrl().trim());
+        lecture.setDurationSec(request.getDurationSec());
+        lecture.setContent(safeContent);
+    }
+
+    // 프론트 toEmbedUrl과 같은 규칙 (서버는 통과시켰는데 화면에서 영상이 안 나오는 일을 막음), 테스트에서 부르려고 static
+    static boolean isAllowedVideoUrl(String videoUrl) {
+        URI uri;
+        try {
+            uri = new URI(videoUrl.trim());
+        } catch (URISyntaxException e) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        String path = uri.getPath();
+        if (scheme == null || host == null || path == null || !path.startsWith("/")) {
+            return false;
+        }
+        if (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http")) {
+            return false;
+        }
+        // 브라우저는 사이트 이름을 소문자로 바꿔서 비교하므로 맞춰 줌
+        host = host.toLowerCase();
+
+        if (YOUTUBE_HOSTS.contains(host) && path.equals("/watch")) {
+            return isYoutubeId(findQueryValue(uri.getRawQuery(), "v"));
+        }
+        if (host.equals("youtu.be")) {
+            return isYoutubeId(path.substring(1));
+        }
+        if (VIMEO_HOSTS.contains(host)) {
+            // 일부 공개 영상은 /ID/해시 또는 ?h=해시 (프론트 toEmbedUrl과 같은 규칙)
+            String hash = findQueryValue(uri.getRawQuery(), "h");
+            if (hash != null && !hash.matches("[A-Za-z0-9]+")) {
+                return false;
+            }
+            return path.matches("/\\d+(/[A-Za-z0-9]+)?");
+        }
+        return false;
+    }
+
+    private static boolean isYoutubeId(String id) {
+        return id != null && id.matches("[A-Za-z0-9_-]{11}");
+    }
+
+    // 주소 뒤 ?a=1&v=abc 에서 이름이 같은 첫 값을 꺼냄 (없으면 null)
+    private static String findQueryValue(String query, String name) {
+        if (query == null) {
+            return null;
+        }
+        for (String pair : query.split("&")) {
+            if (pair.startsWith(name + "=")) {
+                return pair.substring(name.length() + 1);
+            }
+        }
+        return null;
     }
 
     private boolean isClassTutor(ClassEntity clazz, User loginUser) {

@@ -17,6 +17,14 @@ public interface LectureRepository extends JpaRepository<Lecture, Integer> {
     @Query("SELECT l FROM Lecture l WHERE l.classId = :classId AND l.lectureId = :lectureId")
     Optional<Lecture> findClassLecture(@Param("classId") Integer classId, @Param("lectureId") Integer lectureId);
 
+    // 새 강의를 챕터 맨 끝에 붙이려고 챕터 안 가장 큰 순서를 구함 (강의가 없으면 0)
+    @Query("SELECT COALESCE(MAX(l.sortOrder), 0) FROM Lecture l WHERE l.classId = :classId AND l.chapterId = :chapterId")
+    Integer findMaxSortOrder(@Param("classId") Integer classId, @Param("chapterId") Integer chapterId);
+
+    // 삭제 요청 번호가 모두 이 클래스 강의인지 개수로 확인
+    @Query("SELECT COUNT(l) FROM Lecture l WHERE l.classId = :classId AND l.lectureId IN :lectureIds")
+    long countClassLectures(@Param("classId") Integer classId, @Param("lectureIds") List<Integer> lectureIds);
+
     // 특정 클래스에서 특정 챕터 번호들에 속한 강의 전체 삭제
     @Modifying
     @Query("DELETE FROM Lecture l WHERE l.classId = :classId AND l.chapterId IN :chapterIds")
