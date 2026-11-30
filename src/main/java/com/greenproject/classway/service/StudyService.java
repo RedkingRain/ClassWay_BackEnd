@@ -518,7 +518,12 @@ public class StudyService {
             return isYoutubeId(path.substring(1));
         }
         if (VIMEO_HOSTS.contains(host)) {
-            return path.substring(1).matches("\\d+");
+            // 일부 공개 영상은 /ID/해시 또는 ?h=해시 (프론트 toEmbedUrl과 같은 규칙)
+            String hash = findQueryValue(uri.getRawQuery(), "h");
+            if (hash != null && !hash.matches("[A-Za-z0-9]+")) {
+                return false;
+            }
+            return path.matches("/\\d+(/[A-Za-z0-9]+)?");
         }
         return false;
     }
