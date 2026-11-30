@@ -75,4 +75,11 @@ public interface ClassEntityRepository extends JpaRepository<ClassEntity, Intege
     // 찜 수 칸 값: 목록, 상세와 같은 숫자를 돌려주려고 DB에서 새로 읽음
     @Query("SELECT c.wishCount FROM ClassEntity c WHERE c.classId = :classId")
     Integer findWishCount(@Param("classId") Integer classId);
+
+    // 지금 상태가 fromStatus일 때만 바꿈: 동시에 눌러도 한 번만 성공하고, 찜 수 같은 다른 칸은 건드리지 않음
+    @Modifying
+    @Query("UPDATE ClassEntity c SET c.status = :toStatus WHERE c.classId = :classId AND c.status = :fromStatus")
+    int changeStatus(@Param("classId") Integer classId,
+                     @Param("fromStatus") ClassStatus fromStatus,
+                     @Param("toStatus") ClassStatus toStatus);
 }

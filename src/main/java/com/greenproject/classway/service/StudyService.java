@@ -220,8 +220,7 @@ public class StudyService {
         checkStudyAccess(clazz, loginUser);
 
         StudyPost post = findClassPost(classId, postId);
-        // 동시에 열면 조회수가 1씩 덜 오를 수 있음, 정확해야 하면 UPDATE 쿼리로 + 1
-        post.setViewCount(post.getViewCount() + 1);
+        studyPostRepository.increaseViewCount(postId);
 
         List<StudyPostResponse.FileInfo> fileInfos = new ArrayList<>();
         for (StudyPostFile file : studyPostFileRepository.findPostFiles(postId, FileStatus.ACTIVE)) {
@@ -241,7 +240,7 @@ public class StudyService {
                 .tutorNickname(clazz.getTutor().getUser().getNickname())
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
-                .viewCount(post.getViewCount())
+                .viewCount(post.getViewCount() + 1)
                 .isTutor(isClassTutor(clazz, loginUser))
                 .files(fileInfos)
                 .build();
@@ -271,7 +270,7 @@ public class StudyService {
 
     @Transactional
     public void updatePost(Integer classId, Integer postId, StudyPostSaveRequest request) {
-        User loginUser = getLoginUser();
+        User loginUser = getLoginUserForUpdate();
         ClassEntity clazz = findClass(classId);
         checkPostManage(clazz, loginUser);
         StudyPost post = findClassPost(classId, postId);
@@ -351,15 +350,23 @@ public class StudyService {
         if (!isClassTutor(clazz, loginUser)) {
             throw new AuthorizationFailureException("클래스를 만든 강사만 승인 요청할 수 있습니다.");
         }
-        if (clazz.getStatus() != ClassStatus.DRAFT) {
+        // 엔티티로 바꾸면 모든 칸이 다시 저장돼서 그사이 바뀐 찜 수가 사라짐
+        int changed = classEntityRepository.changeStatus(classId, ClassStatus.DRAFT, ClassStatus.PENDING);
+        if (changed == 0) {
             throw new InvalidStateException("임시 저장 상태의 클래스만 승인 요청할 수 있습니다.");
         }
-        clazz.setStatus(ClassStatus.PENDING);
     }
 
     private User getLoginUser() {
         String loginEmail = SecurityContextHolder.getContext().getAuthentication().getName();
         return userRepository.findByEmail(loginEmail)
+                .orElseThrow(() -> new UnauthenticatedException("로그인이 필요합니다."));
+    }
+
+    // 확인 후 저장하는 수정 API용: 같은 회원 요청을 줄 세움 (트랜잭션의 첫 쿼리여야 앞 요청 결과가 보임)
+    private User getLoginUserForUpdate() {
+        String loginEmail = SecurityContextHolder.getContext().getAuthentication().getName();
+        return userRepository.findByEmailForUpdate(loginEmail)
                 .orElseThrow(() -> new UnauthenticatedException("로그인이 필요합니다."));
     }
 
@@ -386,7 +393,7 @@ public class StudyService {
 
     // 강의 등록, 수정, 삭제는 클래스를 만든 강사만
     private void checkLectureManage(Integer classId) {
-        User loginUser = getLoginUser();
+        User loginUser = getLoginUserForUpdate();
         ClassEntity clazz = findClass(classId);
 
         if (!isClassTutor(clazz, loginUser)) {
