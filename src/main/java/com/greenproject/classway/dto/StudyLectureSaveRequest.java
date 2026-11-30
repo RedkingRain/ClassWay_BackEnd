@@ -9,7 +9,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-// 강의 컨텐츠 수정 요청 (PUT /study/{classId}/lectures/{lectureId}), 강의 자체는 커리큘럼 수정에서 만듦
+// 강의 컨텐츠 수정 요청 (PATCH /study/{classId}/lectures/{lectureId}), 강의 자체는 커리큘럼 수정에서 만듦
 @Getter
 @Setter
 @NoArgsConstructor

@@ -37,7 +37,7 @@ public class StudyController {
     }
 
     @Operation(summary = "강의 컨텐츠 수정 API", description = "클래스를 만든 강사만. 챕터를 바꾸면 새 챕터 맨 끝으로 감")
-    @PutMapping("/{classId}/lectures/{lectureId}")
+    @PatchMapping("/{classId}/lectures/{lectureId}")
     public ResponseEntity<ApiResponse<Void>> updateLecture(@PathVariable Integer classId,
                                                            @PathVariable Integer lectureId,
                                                            @Valid @RequestBody StudyLectureSaveRequest request) {
