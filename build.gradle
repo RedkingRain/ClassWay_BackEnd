@@ -44,6 +44,10 @@ dependencies {
 	// Mail
 	implementation 'org.springframework.boot:spring-boot-starter-mail'
 
+	// ShedLock (분산 스케줄러 락)
+	implementation 'net.javacrumbs.shedlock:shedlock-spring:5.16.0'
+	implementation 'net.javacrumbs.shedlock:shedlock-provider-jdbc-template:5.16.0'
+
 	// Swagger(스프링 자동 문서화)
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1'
 }

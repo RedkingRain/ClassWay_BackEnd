@@ -104,11 +104,14 @@ public class PaymentDto {
         private String status;
         private String method;
         private Integer totalAmount;
+        private Integer balanceAmount;            // 취소 후 남은 잔여 취소 가능 금액
+        private String lastTransactionKey;        // 마지막 거래 키
         private String approvedAt;
         private TossReceipt receipt;
         private TossCard card;
         private TossEasyPay easyPay;
         private TossFailure failure;
+        private List<TossCancelResponse.TossCancelDetail> cancels; // 취소 이력 목록
 
         @Getter @Setter @NoArgsConstructor @AllArgsConstructor
         @JsonIgnoreProperties(ignoreUnknown = true)
@@ -151,14 +154,20 @@ public class PaymentDto {
         private String paymentKey;
         private String status;
         private String orderId;
+        private String method;
+        private TossApproveResponse.TossCard card;
+        private TossApproveResponse.TossEasyPay easyPay;
         private List<TossCancelDetail> cancels;
 
         @Getter @Setter @NoArgsConstructor @AllArgsConstructor
         @JsonIgnoreProperties(ignoreUnknown = true)
         public static class TossCancelDetail {
-            private Integer cancelAmount;
-            private String cancelReason;
-            private String canceledAt;
+            private String transactionKey;      // 취소 건별 고유 거래 키
+            private Integer cancelAmount;       // 취소된 금액
+            private String cancelReason;        // 취소 사유
+            private Integer refundableAmount;   // 취소 후 남은 잔여 금액
+            private String canceledAt;          // 취소 일시
+            private String cancelStatus;        // 취소 상태 ("DONE" 등)
         }
     }
 
@@ -202,10 +211,14 @@ public class PaymentDto {
     @NoArgsConstructor
     public static class RefundResponse {
         private String orderNo;
+        private String orderName;                   // 환불된 강의명
         private List<Integer> refundedOrderItemIds; // 이번에 환불 처리된 order_item_id 목록
-        private Integer refundAmount;
-        private Integer refundRate; // 100 또는 50
-        private String status;      // "REFUNDED" 또는 "PARTIAL_REFUNDED"
+        private Integer refundAmount;               // 환불 금액
+        private Integer refundRate;                 // 100 또는 50
+        private String refundMethod;                // 환불 수단 (예: "신용카드 (국민 1234****5678)")
+        private String status;                      // "REFUNDED" 또는 "PARTIAL_REFUNDED"
+        private String cancelStatus;                // 토스 취소 처리 상태 ("DONE" 등)
+        private String canceledAt;                  // 취소 완료 일시
         private String message;
     }
 }

@@ -74,6 +74,9 @@ public class PaymentService {
         return action.get();
     }
 
+    /**
+     * 반환값이 없는 작업을 독립 트랜잭션(REQUIRES_NEW)으로 실행하는 헬퍼
+     */
     private void runInNewTransaction(Runnable action) {
         executeInNewTransaction(() -> {
             action.run();
@@ -109,6 +112,7 @@ public class PaymentService {
         List<OrderItem> orderItemsToSave = new ArrayList<>();
         String firstClassTitle = null;
 
+        // TSID 기반 고유 주문번호 생성 및 10분 유효 대기 주문 엔티티 초기화
         String orderNo = TsidUtil.generateOrderNo();
 
         Order order = new Order();
@@ -117,6 +121,7 @@ public class PaymentService {
         order.setStatus(OrderStatus.PENDING);
         order.setExpiresAt(LocalDateTime.now().plusMinutes(10)); // 10분 만료 시간 부여
 
+        // 주문 상품별 판매 상태 검증, 오프라인 정원 확인 및 주문 총액 합산
         for (ItemRequest itemReq : request.getItems()) {
             ClassEntity clazz = classEntityRepository.findById(itemReq.getClassId())
                     .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
@@ -167,6 +172,7 @@ public class PaymentService {
             orderItemsToSave.add(orderItem);
         }
 
+        // 최종 결제 금액(포인트 차감 후 최소 0원) 계산 및 Order / OrderItem / Payment(READY) 일괄 저장
         int finalAmount = Math.max(0, calculatedTotalAmount - (request.getUsePoint() != null ? request.getUsePoint() : 0));
 
         order.setTotalAmount(calculatedTotalAmount);
@@ -183,6 +189,7 @@ public class PaymentService {
         payment.setStatus(PaymentStatus.READY);
         paymentRepository.save(payment);
 
+        // 토스 SDK 결제창 호출용 대표 주문명 생성 및 응답 반환
         int extraCount = request.getItems().size() - 1;
         String orderName = (extraCount > 0) ? firstClassTitle + " 외 " + extraCount + "건" : firstClassTitle;
 
@@ -197,6 +204,7 @@ public class PaymentService {
 
     // 최종 결제 승인 API (5가지 케이스 분기)
     public ConfirmResponse confirmOrder(ConfirmRequest request) {
+        // 1. 주문 조회, 소유자 본인 여부 및 결제 금액 위변조 검증
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         Order order = orderRepository.findByOrderNo(request.getOrder_no())
                 .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
@@ -218,19 +226,25 @@ public class PaymentService {
             return buildCompletedResponseFromDb(order, payment, orderItems);
         }
 
-        // [멱등성 방어] 이미 정원 초과로 자동 취소된 주문인 경우
-        if (payment.getStatus() == PaymentStatus.CANCELED && "RESERVATION_FAILED".equals(payment.getFailReason())) {
+        // [멱등성 방어] 이미 정원 초과로 자동 취소(또는 자동 취소 진행 중)된 주문인 경우
+        // 정원 초과 자동 취소 진행 상태(RESERVATION_FAILED / AUTO_CANCEL_RETRY_NEEDED) 확인 및 재시도
+        if ("RESERVATION_FAILED".equals(payment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
+            if ("AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
+                retryPendingAutoCancel(payment);
+            }
+            boolean isCanceled = payment.getStatus() == PaymentStatus.CANCELED;
             return ConfirmResponse.builder()
                     .orderNo(order.getOrderNo())
                     .amount(order.getFinalAmount())
                     .status("RESERVATION_FAILED")
-                    .cancelStatus("취소 완료")
-                    .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소되었습니다.")
+                    .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
+                    .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
                     .build();
         }
 
-        // [사전 검증] 10분 유효시간 만료 여부 확인
-        if (LocalDateTime.now().isAfter(order.getExpiresAt()) || order.getStatus() == OrderStatus.EXPIRED) {
+        // [사전 검증] DB 서버 시간 기준 10분 유효시간 만료 여부 확인
+        boolean isExpired = orderRepository.isOrderExpiredByDbTime(order.getOrderNo());
+        if (isExpired || order.getStatus() == OrderStatus.EXPIRED) {
             handleOrderExpired(order, payment);
             return ConfirmResponse.builder()
                     .orderNo(order.getOrderNo())
@@ -333,11 +347,14 @@ public class PaymentService {
 
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
                     if (currentReserved + item.getQuantity() > schedule.getCapacity()) {
-                        // 정원 초과! 즉시 토스 자동 취소 호출
+                        // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
                         log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", order.getOrderNo());
-                        cancelTossPayment(paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", null);
+                        boolean isCancelDone = tryAutoCancelTossPayment(
+                                paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", 2
+                        );
 
-                        order.setStatus(OrderStatus.CANCELED);
+                        // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
+        order.setStatus(OrderStatus.CANCELED);
                         orderRepository.save(order);
 
                         for (OrderItem oi : orderItems) {
@@ -346,16 +363,22 @@ public class PaymentService {
                         orderItemRepository.saveAll(orderItems);
 
                         payment.setPaymentKey(paymentKey);
-                        payment.setStatus(PaymentStatus.CANCELED);
-                        payment.setFailReason("RESERVATION_FAILED");
+                        if (isCancelDone) {
+                            payment.setStatus(PaymentStatus.CANCELED);
+                            payment.setFailReason("RESERVATION_FAILED");
+                        } else {
+                            // 즉시 취소에서 DONE이 확인되지 않은 경우 -> 스케줄러가 1분 주기로 재환불 호출하도록 마킹
+                            payment.setStatus(PaymentStatus.DONE);
+                            payment.setFailReason("AUTO_CANCEL_RETRY_NEEDED");
+                        }
                         paymentRepository.save(payment);
 
                         return ConfirmResponse.builder()
                                 .orderNo(order.getOrderNo())
                                 .amount(order.getFinalAmount())
                                 .status("RESERVATION_FAILED")
-                                .cancelStatus("취소 완료")
-                                .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소되었습니다.")
+                                .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
+                                .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
                                 .build();
                     }
                 }
@@ -370,6 +393,7 @@ public class PaymentService {
             }
             orderItemRepository.saveAll(orderItems);
 
+            // 토스 승인 일시 파싱 및 결제 완료(DONE) 정보 반영
             LocalDateTime approvedAt = (tossResponse != null && tossResponse.getApprovedAt() != null)
                     ? OffsetDateTime.parse(tossResponse.getApprovedAt()).toLocalDateTime()
                     : LocalDateTime.now();
@@ -384,6 +408,7 @@ public class PaymentService {
             }
             paymentRepository.save(payment);
 
+            // 3. 수강 예약(Reservation) 일괄 생성, 오프라인 스케줄 정원 차감 및 만석(FULL) 전환
             List<Reservation> reservationsToSave = new ArrayList<>();
             List<ClassEntity> purchasedClasses = new ArrayList<>();
 
@@ -412,6 +437,7 @@ public class PaymentService {
             }
             reservationRepository.saveAll(reservationsToSave);
 
+            // 4. 결제 완료된 클래스를 장바구니에서 자동 제거
             if (!purchasedClasses.isEmpty()) {
                 cartItemRepository.deleteByUserAndClazzIn(order.getUser(), purchasedClasses);
             }
@@ -450,12 +476,17 @@ public class PaymentService {
             return buildCompletedResponseFromDb(order, payment, orderItems);
         }
 
-        if (payment.getStatus() == PaymentStatus.CANCELED && "RESERVATION_FAILED".equals(payment.getFailReason())) {
+        // 정원 초과 자동 취소 진행 상태(RESERVATION_FAILED / AUTO_CANCEL_RETRY_NEEDED) 확인 및 재시도
+        if ("RESERVATION_FAILED".equals(payment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
+            if ("AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
+                retryPendingAutoCancel(payment);
+            }
+            boolean isCanceled = payment.getStatus() == PaymentStatus.CANCELED;
             return ConfirmResponse.builder()
                     .orderNo(order.getOrderNo())
                     .amount(order.getFinalAmount())
                     .status("RESERVATION_FAILED")
-                    .cancelStatus("취소 완료")
+                    .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
                     .message("정원 초과로 예약을 확정하지 못해 자동 취소되었습니다.")
                     .build();
         }
@@ -534,12 +565,39 @@ public class PaymentService {
     }
 
     // =========================================================================
+    // [스케줄러 및 재확인 전용] 정원 초과 자동 환불이 DONE이 안 된 건(AUTO_CANCEL_RETRY_NEEDED) 재호출
+    // =========================================================================
+    public void retryPendingAutoCancel(Payment payment) {
+        if (payment == null || !"AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
+            return;
+        }
+        String paymentKey = payment.getPaymentKey();
+        if (paymentKey == null || paymentKey.isBlank()) {
+            return;
+        }
+
+        log.info("[PaymentAutoCancelRetry] 미완료 자동 환불 재호출 시도: paymentKey={}", paymentKey);
+        boolean isCancelDone = tryAutoCancelTossPayment(
+                paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", 1
+        );
+
+        if (isCancelDone) {
+            runInNewTransaction(() -> {
+                payment.setStatus(PaymentStatus.CANCELED);
+                payment.setFailReason("RESERVATION_FAILED");
+                paymentRepository.save(payment);
+            });
+            log.info("[PaymentAutoCancelRetry] 자동 환불 최종 완료(DONE): paymentKey={}", paymentKey);
+        }
+    }
+
+    // =========================================================================
     // 5. [POST /payment/refund_order] 정책 기반 결제 취소/환불 API (전체 취소 & 특정 강의 선택 부분 취소 지원)
     // =========================================================================
     @Transactional
     public RefundResponse refundOrder(RefundRequest request) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        Order order = orderRepository.findByOrderNo(request.getOrder_no())
+        Order order = orderRepository.findByOrderNoWithLock(request.getOrder_no())
                 .orElseThrow(() -> new ResourceNotFoundException("해당 주문을 찾을 수 없습니다: " + request.getOrder_no()));
 
         if (!order.getUser().getEmail().equals(email)) {
@@ -652,9 +710,35 @@ public class PaymentService {
                 ? request.getReason()
                 : "고객 요청에 의한 결제 취소";
 
-        // 토스페이먼츠 취소 호출 (부분 취소 또는 전액 취소, 품목 ID 기반 멱등키 적용)
-        String idempotencySuffix = refundedItemIds.toString().replaceAll("[^0-9,]", "");
-        cancelTossPaymentWithKey(payment.getPaymentKey(), reason, totalRefundAmount, idempotencySuffix);
+        // 토스페이먼츠 취소 호출 (부분 취소 또는 전액 취소, 품목 ID 기반 고정 멱등키 적용)
+        String idempotencySuffix = refundedItemIds.stream()
+                .map(String::valueOf)
+                .reduce((a, b) -> a + "-" + b)
+                .orElse("ALL");
+        TossCancelResponse tossCancelResponse = cancelTossPaymentWithKey(
+                payment.getPaymentKey(), reason, totalRefundAmount, idempotencySuffix
+        );
+
+        // [공식 가이드 검증] cancels.cancelStatus == "DONE" 여부 확인
+        String tossCancelStatus = "DONE";
+        String canceledAt = LocalDateTime.now().toString();
+        if (tossCancelResponse != null && tossCancelResponse.getCancels() != null && !tossCancelResponse.getCancels().isEmpty()) {
+            TossCancelResponse.TossCancelDetail latestCancel =
+                    tossCancelResponse.getCancels().get(tossCancelResponse.getCancels().size() - 1);
+            if (latestCancel.getCancelStatus() != null) {
+                tossCancelStatus = latestCancel.getCancelStatus();
+                if (!"DONE".equalsIgnoreCase(tossCancelStatus)) {
+                    throw new InvalidStateException("토스 결제 취소가 완료(DONE)되지 않았습니다. 상태: " + tossCancelStatus);
+                }
+            }
+            if (latestCancel.getCanceledAt() != null) {
+                try {
+                    canceledAt = OffsetDateTime.parse(latestCancel.getCanceledAt()).toLocalDateTime().toString();
+                } catch (Exception e) {
+                    canceledAt = latestCancel.getCanceledAt();
+                }
+            }
+        }
 
         // 선택된 강의만 REFUNDED로 상태 변경 및 정원/예약 복구
         for (OrderItem item : targetItemsToRefund) {
@@ -714,10 +798,14 @@ public class PaymentService {
 
         return RefundResponse.builder()
                 .orderNo(order.getOrderNo())
+                .orderName(buildOrderName(targetItemsToRefund))
                 .refundedOrderItemIds(refundedItemIds)
                 .refundAmount(totalRefundAmount)
                 .refundRate(minRefundRate)
+                .refundMethod(formatRefundMethod(tossCancelResponse, payment))
                 .status(isFullOrderRefund ? "REFUNDED" : "PARTIAL_REFUNDED")
+                .cancelStatus(tossCancelStatus)
+                .canceledAt(canceledAt)
                 .message("환불이 정상적으로 완료되었습니다.")
                 .build();
     }
@@ -746,6 +834,7 @@ public class PaymentService {
             throw new InvalidStateException("진행 중인 결제는 취소할 수 없습니다.");
         }
 
+        // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
         order.setStatus(OrderStatus.CANCELED);
         orderRepository.save(order);
 
@@ -762,11 +851,12 @@ public class PaymentService {
         }
     }
 
-    // 토스 취소 API 호출 및 단건 조회
+    // 토스 취소 API 호출 (자동 취소 등 전액 취소)
     public TossCancelResponse cancelTossPayment(String paymentKey, String cancelReason, Integer cancelAmount) {
-        return cancelTossPaymentWithKey(paymentKey, cancelReason, cancelAmount, null);
+        return cancelTossPaymentWithKey(paymentKey, cancelReason, cancelAmount, "AUTO-FULL");
     }
 
+    // 품목 ID 기반 고정 멱등키 및 33개 토스 취소 에러 코드 대응 취소 엔진
     public TossCancelResponse cancelTossPaymentWithKey(String paymentKey, String cancelReason, Integer cancelAmount, String itemKeySuffix) {
         String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
         RestClient restClient = createTimeoutRestClient();
@@ -790,12 +880,172 @@ public class PaymentService {
                     .body(body)
                     .retrieve()
                     .body(TossCancelResponse.class);
+        } catch (HttpStatusCodeException e) {
+            String responseBody = e.getResponseBodyAsString();
+            String errCode = "UNKNOWN_ERROR";
+            String errMsg = e.getMessage();
+            try {
+                TossApproveResponse errResp = objectMapper.readValue(responseBody, TossApproveResponse.class);
+                if (errResp.getFailure() != null) {
+                    errCode = errResp.getFailure().getCode();
+                    errMsg = errResp.getFailure().getMessage();
+                }
+            } catch (Exception ignored) {}
+
+            log.warn("[TossCancel] 토스 취소 API 에러 응답: code={}, msg={}", errCode, errMsg);
+
+            // Group 1: 이미 취소됨 (ALREADY_CANCELED_PAYMENT, ALREADY_REFUND_PAYMENT)
+            if ("ALREADY_CANCELED_PAYMENT".equalsIgnoreCase(errCode) || "ALREADY_REFUND_PAYMENT".equalsIgnoreCase(errCode)) {
+                log.info("[TossCancel] 이미 취소된 건입니다. 단건 조회로 최신 상태 동기화: paymentKey={}", paymentKey);
+                TossApproveResponse single = fetchTossPaymentByPaymentKey(paymentKey);
+                if (single != null) {
+                    return convertToCancelResponse(single);
+                }
+            }
+
+            // Group 3: 취소 가능 잔액 불일치 (이미 취소 처리되어 차감되었는지 단건 조회로 확인)
+            if ("NOT_MATCHES_REFUNDABLE_AMOUNT".equalsIgnoreCase(errCode) || "NOT_CANCELABLE_AMOUNT".equalsIgnoreCase(errCode)) {
+                log.info("[TossCancel] 잔액 불일치 에러({}). 단건 조회로 취소 반영 여부 확인: paymentKey={}", errCode, paymentKey);
+                TossApproveResponse single = fetchTossPaymentByPaymentKey(paymentKey);
+                if (single != null && isCancelReflected(single, cancelAmount, cancelReason)) {
+                    log.info("[TossCancel] 이미 토스에 정상 반영됨을 확인: paymentKey={}", paymentKey);
+                    return convertToCancelResponse(single);
+                }
+                throw new InvalidStateException("취소 가능 잔액이 일치하지 않습니다: " + errMsg);
+            }
+
+            // Group 2: 일시적 장애 / 동시 요청 제한 / 은행 점검 / 500 에러 (10종)
+            if (isTemporaryCancelError(errCode)) {
+                log.warn("[TossCancel] 일시적 장애/동시요청 에러({}). 단건 조회로 기반영 여부 확인: paymentKey={}", errCode, paymentKey);
+                TossApproveResponse single = fetchTossPaymentByPaymentKey(paymentKey);
+                if (single != null && isCancelReflected(single, cancelAmount, cancelReason)) {
+                    log.info("[TossCancel] 기반영 확인되어 성공 처리: paymentKey={}", paymentKey);
+                    return convertToCancelResponse(single);
+                }
+                throw new InvalidStateException("결제 취소 처리 중 일시적인 오류가 발생했습니다(" + errCode + "). 잠시 후 다시 확인해 주세요.");
+            }
+
+            // Group 4: 복구 불가능한 영구적 4xx 에러 (19종)
+            throw new InvalidStateException(mapFatalCancelErrorMessage(errCode, errMsg));
+        } catch (ResourceAccessException e) {
+            log.warn("[TossCancel] 통신 타임아웃 발생. 단건 조회로 기반영 여부 확인: paymentKey={}", paymentKey);
+            TossApproveResponse single = fetchTossPaymentByPaymentKey(paymentKey);
+            if (single != null && isCancelReflected(single, cancelAmount, cancelReason)) {
+                log.info("[TossCancel] 타임아웃 후 단건 조회 결과 기반영 확인: paymentKey={}", paymentKey);
+                return convertToCancelResponse(single);
+            }
+            throw new InvalidStateException("토스 결제 취소 통신 중 타임아웃이 발생했습니다. 결제 상태 확인이 필요합니다.");
         } catch (Exception e) {
-            log.error("[TossCancel] 토스 결제 취소 API 호출 실패: paymentKey={}, error={}", paymentKey, e.getMessage());
+            log.error("[TossCancel] 토스 결제 취소 API 알 수 없는 실패: paymentKey={}, error={}", paymentKey, e.getMessage());
             throw new InvalidStateException("토스 결제 취소 실패: " + e.getMessage());
         }
     }
 
+    /**
+     * paymentKey를 기준으로 토스페이먼츠 단건 결제 조회 API 호출
+     * (결제 취소 API 에러 및 타임아웃 발생 시 실제 취소 반영 여부 확인용)
+     */
+    public TossApproveResponse fetchTossPaymentByPaymentKey(String paymentKey) {
+        String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
+        RestClient restClient = createTimeoutRestClient();
+
+        try {
+            return restClient.get()
+                    .uri("https://api.tosspayments.com/v1/payments/" + paymentKey)
+                    .header(HttpHeaders.AUTHORIZATION, "Basic " + authValue)
+                    .retrieve()
+                    .body(TossApproveResponse.class);
+        } catch (Exception e) {
+            log.warn("[TossSingleInquiry] paymentKey 단건 조회 실패: paymentKey={}, msg={}", paymentKey, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 토스 취소 API 에러 코드가 일시적 장애/연속 요청 제한/네트워크 지연(Group 2)에 해당하는지 판별
+     */
+    private boolean isTemporaryCancelError(String errCode) {
+        if (errCode == null) return false;
+        return switch (errCode.toUpperCase()) {
+            case "FORBIDDEN_CONSECUTIVE_REQUEST",
+                 "PROVIDER_ERROR",
+                 "NOT_AVAILABLE_BANK",
+                 "FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING",
+                 "FAILED_INTERNAL_SYSTEM_PROCESSING",
+                 "UNKNOWN_PAYMENT_ERROR",
+                 "UNKNOWN_STATUS",
+                 "INTERNAL_SERVER_ERROR",
+                 "GATEWAY_TIMEOUT",
+                 "SERVICE_UNAVAILABLE" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * 토스 취소 API의 복구 불가능한 4xx 에러 코드(Group 4)를 사용자 친화적인 안내 메시지로 변환
+     */
+    private String mapFatalCancelErrorMessage(String code, String defaultMsg) {
+        if (code == null) return "결제 취소 실패: " + defaultMsg;
+        return switch (code.toUpperCase()) {
+            case "NOT_CANCELABLE_PAYMENT" -> "취소할 수 없는 결제 건입니다.";
+            case "REFUND_NOT_POSSIBLE" -> "환불이 불가능한 결제입니다.";
+            case "EXCEED_MAX_REFUND_DUE" -> "환불 가능 기한이 초과되었습니다.";
+            case "NOT_FOUND_PAYMENT" -> "존재하지 않는 결제 정보입니다.";
+            case "INVALID_REFUND_ACCOUNT_INFO", "INVALID_REFUND_ACCOUNT_NUMBER", "INVALID_ACCOUNT_INFO_RE_TRY" -> "환불 계좌 정보가 올바르지 않습니다.";
+            case "NOT_ALLOWED_POINT_USE" -> "포인트 사용 결제 취소가 허용되지 않는 상태입니다.";
+            case "EXCEED_CANCEL_AMOUNT_DISCOUNT_AMOUNT", "NOT_CANCELABLE_PAYMENT_FOR_DISCOUNT" -> "할인 적용 결제 취소 금액 한도를 초과했습니다.";
+            case "UNAPPROVED_ORDER_ID" -> "승인되지 않은 주문입니다.";
+            case "UNAUTHORIZED_KEY" -> "토스페이먼츠 인증 키가 올바르지 않습니다.";
+            default -> "결제 취소 처리 중 오류가 발생했습니다: " + defaultMsg;
+        };
+    }
+
+    /**
+     * 토스 단건 조회 결과를 바탕으로 요청했던 취소 건이 이미 토스 측에 정상 반영되었는지 검증
+     */
+    private boolean isCancelReflected(TossApproveResponse single, Integer cancelAmount, String cancelReason) {
+        if (single == null) return false;
+        // 1. 전체 잔여 금액이 0이면 이미 취소 완료된 상태
+        if (single.getBalanceAmount() != null && single.getBalanceAmount() == 0) {
+            return true;
+        }
+        // 2. status가 CANCELED 인 경우
+        if ("CANCELED".equalsIgnoreCase(single.getStatus())) {
+            return true;
+        }
+        // 3. cancels 내역에 해당 cancelReason 또는 최근 취소 금액이 존재하는지 확인
+        if (single.getCancels() != null && !single.getCancels().isEmpty()) {
+            for (TossCancelResponse.TossCancelDetail detail : single.getCancels()) {
+                if (cancelReason != null && cancelReason.equals(detail.getCancelReason())) {
+                    return true;
+                }
+                if (cancelAmount != null && cancelAmount.equals(detail.getCancelAmount())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 단건 결제 조회 응답(TossApproveResponse)을 취소 응답 객체(TossCancelResponse) 형태로 변환
+     */
+    private TossCancelResponse convertToCancelResponse(TossApproveResponse single) {
+        TossCancelResponse resp = new TossCancelResponse();
+        resp.setPaymentKey(single.getPaymentKey());
+        resp.setOrderId(single.getOrderId());
+        resp.setStatus(single.getStatus());
+        resp.setMethod(single.getMethod());
+        resp.setCard(single.getCard());
+        resp.setEasyPay(single.getEasyPay());
+        resp.setCancels(single.getCancels());
+        return resp;
+    }
+
+    /**
+     * 주문 번호(orderNo)를 기준으로 토스페이먼츠 단건 결제 조회 API 호출
+     * (결제 승인 타임아웃, 상태 재확인 및 스케줄러 IN_PROGRESS 동기화 시 사용)
+     */
     private TossApproveResponse fetchTossPaymentSingle(String orderNo) {
         String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
         RestClient restClient = createTimeoutRestClient();
@@ -812,6 +1062,9 @@ public class PaymentService {
         }
     }
 
+    /**
+     * 10분 유효시간 만료 시 독립 트랜잭션으로 주문(EXPIRED), 주문상품(EXPIRED), 결제(ABORTED) 상태 정리
+     */
     private void handleOrderExpired(Order order, Payment payment) {
         runInNewTransaction(() -> {
             order.setStatus(OrderStatus.EXPIRED);
@@ -829,6 +1082,9 @@ public class PaymentService {
         });
     }
 
+    /**
+     * 토스 결제 승인 거절 시 독립 트랜잭션으로 주문(FAILED), 주문상품(FAILED), 결제(ABORTED) 및 실패 사유 저장
+     */
     private void handlePaymentFailed(Order order, Payment payment, String paymentKey, String message) {
         runInNewTransaction(() -> {
             order.setStatus(OrderStatus.FAILED);
@@ -847,6 +1103,9 @@ public class PaymentService {
         });
     }
 
+    /**
+     * 토스 승인 타임아웃 등으로 결과 불명확 시 독립 트랜잭션으로 결제 상태를 IN_PROGRESS(처리 중)로 기록
+     */
     private void handlePaymentInProgress(Payment payment, String paymentKey) {
         runInNewTransaction(() -> {
             payment.setPaymentKey(paymentKey);
@@ -855,6 +1114,9 @@ public class PaymentService {
         });
     }
 
+    /**
+     * 주문 상품 목록을 바탕으로 대표 주문명 생성 (예: "Spring Boot 강의 외 2건")
+     */
     private String buildOrderName(List<OrderItem> orderItems) {
         if (orderItems == null || orderItems.isEmpty()) {
             return "클래스 결제";
@@ -864,6 +1126,9 @@ public class PaymentService {
                 : orderItems.get(0).getClassTitle();
     }
 
+    /**
+     * 이미 확정(PAID/DONE)된 주문에 대해 DB 정보를 기반으로 멱등 완료 응답 DTO 생성
+     */
     private ConfirmResponse buildCompletedResponseFromDb(Order order, Payment payment, List<OrderItem> orderItems) {
         return ConfirmResponse.builder()
                 .orderNo(order.getOrderNo())
@@ -877,6 +1142,9 @@ public class PaymentService {
                 .build();
     }
 
+    /**
+     * 토스 결제 승인 응답에서 결제 수단(신용카드/간편결제 등)을 가독성 있는 문자열로 포맷팅
+     */
     private String formatPaymentMethod(TossApproveResponse toss) {
         if (toss == null) return "결제 완료";
         if (toss.getCard() != null) {
@@ -891,6 +1159,63 @@ public class PaymentService {
         return "신용카드";
     }
 
+    /**
+     * 토스 취소 응답 또는 DB 결제 정보를 바탕으로 환불 수단 문자열 생성
+     */
+    private String formatRefundMethod(TossCancelResponse tossCancel, Payment payment) {
+        if (tossCancel != null) {
+            if (tossCancel.getCard() != null) {
+                String issuer = mapCardIssuerName(tossCancel.getCard().getIssuerCode());
+                String number = tossCancel.getCard().getNumber() != null ? tossCancel.getCard().getNumber() : "";
+                return "신용카드 (" + issuer + (number.isEmpty() ? "" : " " + number) + ")";
+            } else if (tossCancel.getEasyPay() != null && tossCancel.getEasyPay().getProvider() != null) {
+                return "간편결제 (" + tossCancel.getEasyPay().getProvider() + ")";
+            } else if (tossCancel.getMethod() != null) {
+                return tossCancel.getMethod();
+            }
+        }
+        return (payment != null && payment.getMethod() != null) ? payment.getMethod() : "신용카드";
+    }
+
+    // 정원 초과 자동 환불 시 cancels.cancelStatus == "DONE"이 될 때까지 maxAttempts회 즉시 시도
+    private boolean tryAutoCancelTossPayment(String paymentKey, String cancelReason, int maxAttempts) {
+        int attempts = Math.max(1, maxAttempts);
+        for (int i = 1; i <= attempts; i++) {
+            try {
+                TossCancelResponse cancelResp = cancelTossPayment(paymentKey, cancelReason, null);
+                if (isTossCancelDone(cancelResp)) {
+                    return true;
+                }
+                log.warn("[PaymentAutoCancel] 토스 취소 응답이 DONE이 아님 (시도 {}/{}): paymentKey={}", i, attempts, paymentKey);
+            } catch (Exception e) {
+                log.warn("[PaymentAutoCancel] 토스 자동 취소 호출 실패 (시도 {}/{}): paymentKey={}, error={}",
+                        i, attempts, paymentKey, e.getMessage());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 토스 취소 API 응답의 최신 취소 내역(cancelStatus == "DONE") 또는 결제 상태가 취소 완료인지 확인
+     */
+    private boolean isTossCancelDone(TossCancelResponse cancelResp) {
+        if (cancelResp == null) {
+            return false;
+        }
+        if (cancelResp.getCancels() != null && !cancelResp.getCancels().isEmpty()) {
+            TossCancelResponse.TossCancelDetail latest =
+                    cancelResp.getCancels().get(cancelResp.getCancels().size() - 1);
+            if (latest.getCancelStatus() != null) {
+                return "DONE".equalsIgnoreCase(latest.getCancelStatus());
+            }
+        }
+        return "CANCELED".equalsIgnoreCase(cancelResp.getStatus())
+                || "PARTIAL_CANCELED".equalsIgnoreCase(cancelResp.getStatus());
+    }
+
+    /**
+     * 토스페이먼츠 카드 발급사 코드를 한글 카드사명으로 매핑
+     */
     private String mapCardIssuerName(String issuerCode) {
         if (issuerCode == null || issuerCode.isBlank()) {
             return "카드";
