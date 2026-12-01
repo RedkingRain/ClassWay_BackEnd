@@ -26,7 +26,7 @@ public class StudyPostSaveRequest {
     @NotBlank(message = "내용을 입력해주세요.")
     private String content;
 
-    // 공지만 고정됨 (자료로 보내면 서버가 false로 저장)
+    // 공지만 고정됨, 안 보내면 기존 상태 유지 (자료로 보내면 서버가 false로 저장)
     private Boolean isPinned;
 
     private List<MultipartFile> files;

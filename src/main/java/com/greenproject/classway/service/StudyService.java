@@ -442,8 +442,12 @@ public class StudyService {
         post.setType(request.getType());
         post.setTitle(request.getTitle().trim());
         post.setContent(safeContent);
-        // 고정은 공지 안에서 순서를 정하는 기능이라 자료는 체크해도 고정하지 않음 (공지를 자료로 바꾸면 고정도 풀림)
-        post.setIsPinned(request.getType() == StudyPostType.NOTICE && Boolean.TRUE.equals(request.getIsPinned()));
+        // 고정은 공지 안에서 순서를 정하는 기능이라 자료는 항상 풀고, 공지는 값을 보냈을 때만 바꿈 (안 보내면 기존 고정 유지)
+        if (request.getType() != StudyPostType.NOTICE) {
+            post.setIsPinned(false);
+        } else if (request.getIsPinned() != null) {
+            post.setIsPinned(request.getIsPinned());
+        }
     }
 
     private List<MultipartFile> getValidFiles(List<MultipartFile> files) {
