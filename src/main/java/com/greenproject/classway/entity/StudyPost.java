@@ -38,7 +38,8 @@ public class StudyPost {
     @Column(name = "is_pinned", nullable = false)
     private Boolean isPinned = false;
 
-    @Column(name = "view_count", nullable = false)
+    // 조회수는 increaseViewCount로만 바꿈: 글 수정 때 예전 값으로 덮어쓰지 않게 함
+    @Column(name = "view_count", nullable = false, updatable = false)
     private Integer viewCount = 0;
 
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
