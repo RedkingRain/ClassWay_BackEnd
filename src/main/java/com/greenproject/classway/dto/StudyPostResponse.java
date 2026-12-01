@@ -16,6 +16,7 @@ public class StudyPostResponse {
     private final String classTitle;
     private final Integer postId;
     private final String type;                 // NOTICE / MATERIAL
+    private final Boolean isPinned;            // 수정 화면 상단 고정 체크 칸
     private final String title;
     private final String content;
     private final String tutorNickname;

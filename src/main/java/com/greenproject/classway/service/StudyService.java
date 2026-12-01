@@ -236,6 +236,7 @@ public class StudyService {
                 .classTitle(clazz.getTitle())
                 .postId(post.getPostId())
                 .type(post.getType().name())
+                .isPinned(post.getIsPinned())
                 .title(post.getTitle())
                 .content(post.getContent())
                 .tutorNickname(clazz.getTutor().getUser().getNickname())
@@ -441,6 +442,8 @@ public class StudyService {
         post.setType(request.getType());
         post.setTitle(request.getTitle().trim());
         post.setContent(safeContent);
+        // 고정은 공지 안에서 순서를 정하는 기능이라 자료는 체크해도 고정하지 않음 (공지를 자료로 바꾸면 고정도 풀림)
+        post.setIsPinned(request.getType() == StudyPostType.NOTICE && Boolean.TRUE.equals(request.getIsPinned()));
     }
 
     private List<MultipartFile> getValidFiles(List<MultipartFile> files) {
@@ -611,6 +614,7 @@ public class StudyService {
             postInfos.add(StudyDashboardResponse.PostInfo.builder()
                     .postId(post.getPostId())
                     .type(post.getType().name())
+                    .isPinned(post.getIsPinned())
                     .title(post.getTitle())
                     .createdAt(post.getCreatedAt())
                     .viewCount(post.getViewCount())
