@@ -76,7 +76,7 @@ public interface ClassEntityRepository extends JpaRepository<ClassEntity, Intege
     @Query("SELECT c.wishCount FROM ClassEntity c WHERE c.classId = :classId")
     Integer findWishCount(@Param("classId") Integer classId);
 
-    // 지금 상태가 fromStatus일 때만 바꿈: 동시에 눌러도 한 번만 성공하고, 찜 수 같은 다른 칸은 건드리지 않음
+    // 지금 상태가 fromStatus일 때만 바꿈: 동시에 눌러도 한 번만 성공하고, 같은 줄의 제목, 가격 같은 다른 칸은 건드리지 않음
     @Modifying
     @Query("UPDATE ClassEntity c SET c.status = :toStatus WHERE c.classId = :classId AND c.status = :fromStatus")
     int changeStatus(@Param("classId") Integer classId,

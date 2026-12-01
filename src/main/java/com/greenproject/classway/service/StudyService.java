@@ -353,7 +353,7 @@ public class StudyService {
         if (!isClassTutor(clazz, loginUser)) {
             throw new AuthorizationFailureException("클래스를 만든 강사만 승인 요청할 수 있습니다.");
         }
-        // 엔티티로 바꾸면 모든 칸이 다시 저장돼서 그사이 바뀐 찜 수가 사라짐
+        // 상태 칸만 바꿈: 엔티티로 저장하면 그사이 수정된 제목, 가격 같은 다른 칸까지 예전 값으로 덮어씀
         int changed = classEntityRepository.changeStatus(classId, ClassStatus.DRAFT, ClassStatus.PENDING);
         if (changed == 0) {
             throw new InvalidStateException("임시 저장 상태의 클래스만 승인 요청할 수 있습니다.");
