@@ -334,7 +334,31 @@ public class PaymentService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ConfirmResponse completeReservationInTx(Order order, Payment payment, String paymentKey, TossApproveResponse tossResponse) {
         return executeInNewTransaction(() -> {
-            List<OrderItem> orderItems = orderItemRepository.findByOrder(order);
+            // 독립 트랜잭션 내부에서 Order 행에 비관적 락을 걸고 DB의 최신 상태를 다시 조회 (동시 중복 요청 직렬화)
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo())
+                    .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
+            Payment lockedPayment = paymentRepository.findByOrder(lockedOrder)
+                    .orElseThrow(() -> new InvalidStateException("결제 정보를 찾을 수 없습니다."));
+
+            // [멱등성 방어 1] 먼저 락을 잡은 스레드가 이미 PAID/DONE으로 확정을 끝냈다면 중복 INSERT 없이 즉시 성공 응답 반환
+            if (lockedOrder.getStatus() == OrderStatus.PAID && lockedPayment.getStatus() == PaymentStatus.DONE) {
+                List<OrderItem> existingItems = orderItemRepository.findByOrder(lockedOrder);
+                return buildCompletedResponseFromDb(lockedOrder, lockedPayment, existingItems);
+            }
+
+            // [멱등성 방어 2] 먼저 락을 잡은 스레드가 정원 초과로 이미 자동 취소 처리했다면 즉시 RESERVATION_FAILED 응답 반환
+            if ("RESERVATION_FAILED".equals(lockedPayment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(lockedPayment.getFailReason())) {
+                boolean isCanceled = lockedPayment.getStatus() == PaymentStatus.CANCELED;
+                return ConfirmResponse.builder()
+                        .orderNo(lockedOrder.getOrderNo())
+                        .amount(lockedOrder.getFinalAmount())
+                        .status("RESERVATION_FAILED")
+                        .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
+                        .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
+                        .build();
+            }
+
+            List<OrderItem> orderItems = orderItemRepository.findByOrder(lockedOrder);
             Map<Integer, ClassSchedule> lockedSchedules = new HashMap<>();
 
             // 1. 오프라인 클래스 정원 비관적 락 재검증
@@ -348,34 +372,34 @@ public class PaymentService {
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
                     if (currentReserved + item.getQuantity() > schedule.getCapacity()) {
                         // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
-                        log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", order.getOrderNo());
+                        log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
                         boolean isCancelDone = tryAutoCancelTossPayment(
                                 paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", 2
                         );
 
                         // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
-        order.setStatus(OrderStatus.CANCELED);
-                        orderRepository.save(order);
+                        lockedOrder.setStatus(OrderStatus.CANCELED);
+                        orderRepository.save(lockedOrder);
 
                         for (OrderItem oi : orderItems) {
                             oi.setStatus(OrderItemStatus.CANCELED);
                         }
                         orderItemRepository.saveAll(orderItems);
 
-                        payment.setPaymentKey(paymentKey);
+                        lockedPayment.setPaymentKey(paymentKey);
                         if (isCancelDone) {
-                            payment.setStatus(PaymentStatus.CANCELED);
-                            payment.setFailReason("RESERVATION_FAILED");
+                            lockedPayment.setStatus(PaymentStatus.CANCELED);
+                            lockedPayment.setFailReason("RESERVATION_FAILED");
                         } else {
                             // 즉시 취소에서 DONE이 확인되지 않은 경우 -> 스케줄러가 1분 주기로 재환불 호출하도록 마킹
-                            payment.setStatus(PaymentStatus.DONE);
-                            payment.setFailReason("AUTO_CANCEL_RETRY_NEEDED");
+                            lockedPayment.setStatus(PaymentStatus.DONE);
+                            lockedPayment.setFailReason("AUTO_CANCEL_RETRY_NEEDED");
                         }
-                        paymentRepository.save(payment);
+                        paymentRepository.save(lockedPayment);
 
                         return ConfirmResponse.builder()
-                                .orderNo(order.getOrderNo())
-                                .amount(order.getFinalAmount())
+                                .orderNo(lockedOrder.getOrderNo())
+                                .amount(lockedOrder.getFinalAmount())
                                 .status("RESERVATION_FAILED")
                                 .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
                                 .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
@@ -385,8 +409,8 @@ public class PaymentService {
             }
 
             // 2. 예약 확정 성공 처리
-            order.setStatus(OrderStatus.PAID);
-            orderRepository.save(order);
+            lockedOrder.setStatus(OrderStatus.PAID);
+            orderRepository.save(lockedOrder);
 
             for (OrderItem item : orderItems) {
                 item.setStatus(OrderItemStatus.PAID);
@@ -398,15 +422,15 @@ public class PaymentService {
                     ? OffsetDateTime.parse(tossResponse.getApprovedAt()).toLocalDateTime()
                     : LocalDateTime.now();
 
-            payment.setPaymentKey(paymentKey);
-            payment.setMethod(tossResponse != null ? tossResponse.getMethod() : "CARD");
-            payment.setStatus(PaymentStatus.DONE);
-            payment.setFailReason(null);
-            payment.setApprovedAt(approvedAt);
+            lockedPayment.setPaymentKey(paymentKey);
+            lockedPayment.setMethod(tossResponse != null ? tossResponse.getMethod() : "CARD");
+            lockedPayment.setStatus(PaymentStatus.DONE);
+            lockedPayment.setFailReason(null);
+            lockedPayment.setApprovedAt(approvedAt);
             if (tossResponse != null && tossResponse.getReceipt() != null) {
-                payment.setReceiptUrl(tossResponse.getReceipt().getUrl());
+                lockedPayment.setReceiptUrl(tossResponse.getReceipt().getUrl());
             }
-            paymentRepository.save(payment);
+            paymentRepository.save(lockedPayment);
 
             // 3. 수강 예약(Reservation) 일괄 생성, 오프라인 스케줄 정원 차감 및 만석(FULL) 전환
             List<Reservation> reservationsToSave = new ArrayList<>();
@@ -414,7 +438,7 @@ public class PaymentService {
 
             for (OrderItem item : orderItems) {
                 Reservation reservation = new Reservation();
-                reservation.setUser(order.getUser());
+                reservation.setUser(lockedOrder.getUser());
                 reservation.setClazz(item.getClazz());
                 reservation.setSchedule(item.getSchedule());
                 reservation.setOrderItem(item);
@@ -439,19 +463,19 @@ public class PaymentService {
 
             // 4. 결제 완료된 클래스를 장바구니에서 자동 제거
             if (!purchasedClasses.isEmpty()) {
-                cartItemRepository.deleteByUserAndClazzIn(order.getUser(), purchasedClasses);
+                cartItemRepository.deleteByUserAndClazzIn(lockedOrder.getUser(), purchasedClasses);
             }
 
             String orderName = buildOrderName(orderItems);
 
             return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
+                    .orderNo(lockedOrder.getOrderNo())
                     .orderName(orderName)
-                    .amount(order.getFinalAmount())
+                    .amount(lockedOrder.getFinalAmount())
                     .status("COMPLETED")
                     .paymentMethod(formatPaymentMethod(tossResponse))
                     .reservationStatus("예약 확정")
-                    .receiptUrl(payment.getReceiptUrl())
+                    .receiptUrl(lockedPayment.getReceiptUrl())
                     .approvedAt(approvedAt.toString())
                     .build();
         });
@@ -740,6 +764,11 @@ public class PaymentService {
             }
         }
 
+        // 새 Refund 이력 저장 전에 과거 누적 환불 내역 합계를 먼저 조회 (JPA Auto-Flush로 인한 이중 합산 방지)
+        int previousRefundAmount = refundRepository.findByOrderItemIn(allOrderItems).stream()
+                .mapToInt(Refund::getRefundAmount)
+                .sum();
+
         // 선택된 강의만 REFUNDED로 상태 변경 및 정원/예약 복구
         for (OrderItem item : targetItemsToRefund) {
             item.setStatus(OrderItemStatus.REFUNDED);
@@ -782,10 +811,7 @@ public class PaymentService {
         boolean hasRemainingPaidItems = allOrderItems.stream()
                 .anyMatch(oi -> oi.getStatus() == OrderItemStatus.PAID);
 
-        // 2. 과거 환불 내역 합계 + 이번 환불액 합산 (DB flush 전이거나 롤백 안전성 확보)
-        int previousRefundAmount = refundRepository.findByOrderItemIn(allOrderItems).stream()
-                .mapToInt(Refund::getRefundAmount)
-                .sum();
+        // 2. 과거 환불 내역 합계 + 이번 환불액 합산
         int accumulatedRefundAmount = previousRefundAmount + totalRefundAmount;
 
         // 3. 남은 PAID 강의가 없고, 누적 환불 총액이 결제 원금과 일치(100% 전액 환불)하는 경우에 최종 REFUNDED 처리
