@@ -220,7 +220,10 @@ public class StudyService {
         checkStudyAccess(clazz, loginUser);
 
         StudyPost post = findClassPost(classId, postId);
-        studyPostRepository.increaseViewCount(postId);
+        // 읽은 직후 강사가 지웠으면 0줄이 바뀜: 지워진 글을 보여주지 않음
+        if (studyPostRepository.increaseViewCount(postId) == 0) {
+            throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+        }
 
         List<StudyPostResponse.FileInfo> fileInfos = new ArrayList<>();
         for (StudyPostFile file : studyPostFileRepository.findPostFiles(postId, FileStatus.ACTIVE)) {
@@ -310,7 +313,7 @@ public class StudyService {
 
     @Transactional
     public void deletePosts(Integer classId, List<Integer> postIds) {
-        User loginUser = getLoginUser();
+        User loginUser = getLoginUserForUpdate();
         ClassEntity clazz = findClass(classId);
         checkPostManage(clazz, loginUser);
         if (postIds == null || postIds.isEmpty()) {
