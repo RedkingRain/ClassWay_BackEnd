@@ -232,6 +232,11 @@ public class StudyService {
             throw new AuthorizationFailureException("수강생만 강의 질문을 등록할 수 있습니다.");
         }
 
+        // 강의 질문은 같은 강의 수강생 모두에게 공개라서, 비밀글 요청을 공개로 몰래 바꾸지 않고 거절
+        if (Boolean.TRUE.equals(request.getIsSecret())) {
+            throw new InvalidStateException("강의 질문은 비밀글로 등록할 수 없습니다.");
+        }
+
         Lecture lecture = findClassLecture(classId, lectureId);
 
         ClassQna qna = new ClassQna();

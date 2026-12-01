@@ -56,7 +56,7 @@ public class StudyController {
         return ResponseEntity.ok(ApiResponse.ok(result));
     }
 
-    @Operation(summary = "강의 질문 등록 API", description = "수강생만(강사, 관리자 403). 등록하면 클래스 강사에게 알림. 새 질문 번호 반환")
+    @Operation(summary = "강의 질문 등록 API", description = "수강생만(강사, 관리자 403). 같은 강의 수강생에게 공개, isSecret이 true면 400. 등록하면 클래스 강사에게 알림. 새 질문 번호 반환")
     @PostMapping("/{classId}/lectures/{lectureId}/qnas")
     public ResponseEntity<ApiResponse<Integer>> createLectureQna(@PathVariable Integer classId,
                                                                  @PathVariable Integer lectureId,
