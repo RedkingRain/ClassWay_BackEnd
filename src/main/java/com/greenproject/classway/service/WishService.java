@@ -25,7 +25,8 @@ public class WishService {
     // 찜 토글: 안 했으면 추가, 했으면 해제
     @Transactional
     public WishToggleResponse toggleWish(Integer classId, String loginEmail) {
-        User user = userRepository.findByEmail(loginEmail)
+        // 잠금이 첫 쿼리여야 함: 앞 요청이 끝난 뒤의 찜 여부를 읽어서 두 번 클릭해도 에러 없이 순서대로 토글됨
+        User user = userRepository.findByEmailForUpdate(loginEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 회원입니다."));
 
         // 비공개 클래스는 있는지조차 알려주지 않으려고 상세 조회와 같은 404

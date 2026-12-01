@@ -136,7 +136,8 @@ public class CartService {
     @Transactional
     public CartAddResponse addToCart(CartAddRequest request) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        User user = userRepository.findByEmail(email)
+        // 잠금이 첫 쿼리여야 함: 두 번 눌러도 두 번째 요청이 [이미 담김]을 보게 함
+        User user = userRepository.findByEmailForUpdate(email)
                 .orElseThrow(() -> new ResourceNotFoundException("해당 사용자를 찾을 수 없습니다."));
 
         Integer classId = request.getClassId();
