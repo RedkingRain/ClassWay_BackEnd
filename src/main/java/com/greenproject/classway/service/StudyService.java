@@ -45,6 +45,15 @@ import java.util.Set;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import com.greenproject.classway.dto.StudyPostFileDownload;
+import com.greenproject.classway.dto.StudyPostResponse;
+import com.greenproject.classway.dto.StudyPostSaveRequest;
+import com.greenproject.classway.entity.StudyPostFile;
+import com.greenproject.classway.service.file.FileStorageService;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 
 // 클래스 학습 페이지 (STUDY-001 ~ 004)
 @Service
@@ -59,6 +68,7 @@ public class StudyService {
     private final ClassImageFileRepository classImageFileRepository;
     private final ClassScheduleRepository classScheduleRepository;
     private final StudyPostFileRepository studyPostFileRepository;
+    private final FileStorageService fileStorageService;
 
     // 수업이 끝난(COMPLETED) 수강생도 공지와 자료는 계속 볼 수 있게 함
     private static final List<ReservationStatus> STUDY_STATUSES =
@@ -71,6 +81,11 @@ public class StudyService {
     private static final List<String> YOUTUBE_HOSTS = List.of("youtube.com", "www.youtube.com", "m.youtube.com");
     private static final List<String> VIMEO_HOSTS = List.of("vimeo.com", "www.vimeo.com");
     private static final String VIDEO_URL_MESSAGE = "올바른 영상 주소가 아닙니다. YouTube, Vimeo 주소만 등록할 수 있습니다.";
+    private static final int MAX_POST_FILE_COUNT = 3;
+    private static final long MAX_POST_FILE_SIZE = 10 * 1024 * 1024;
+    private static final int MAX_FILE_NAME_LENGTH = 100; // file_url(255자)에 UUID와 폴더 경로가 같이 들어감
+    private static final List<String> POST_FILE_EXTENSIONS =        // html, svg처럼 브라우저에서 실행될 수 있는 형식은 받지 않음
+            List.of("pdf", "jpg", "jpeg", "png", "zip", "pptx", "docx", "xlsx", "hwp", "txt");
 
 
     @Transactional(readOnly = true)
@@ -196,6 +211,137 @@ public class StudyService {
         lectureRepository.deleteByClassIdAndLectureIdIn(classId, uniqueIds);
     }
 
+    @Transactional
+    public StudyPostResponse getPost(Integer classId, Integer postId) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+
+        // 게시물을 찾기 전에 막아야 미구매자가 게시물 번호로 존재 여부를 알 수 없음
+        checkStudyAccess(clazz, loginUser);
+
+        StudyPost post = findClassPost(classId, postId);
+        // 동시에 열면 조회수가 1씩 덜 오를 수 있음, 정확해야 하면 UPDATE 쿼리로 + 1
+        post.setViewCount(post.getViewCount() + 1);
+
+        List<StudyPostResponse.FileInfo> fileInfos = new ArrayList<>();
+        for (StudyPostFile file : studyPostFileRepository.findPostFiles(postId, FileStatus.ACTIVE)) {
+            fileInfos.add(StudyPostResponse.FileInfo.builder()
+                    .fileId(file.getFileId())
+                    .fileName(file.getFileName())
+                    .build());
+        }
+
+        return StudyPostResponse.builder()
+                .classId(clazz.getClassId())
+                .classTitle(clazz.getTitle())
+                .postId(post.getPostId())
+                .type(post.getType().name())
+                .title(post.getTitle())
+                .content(post.getContent())
+                .tutorNickname(clazz.getTutor().getUser().getNickname())
+                .createdAt(post.getCreatedAt())
+                .updatedAt(post.getUpdatedAt())
+                .viewCount(post.getViewCount())
+                .isTutor(isClassTutor(clazz, loginUser))
+                .files(fileInfos)
+                .build();
+    }
+
+    @Transactional
+    public Integer createPost(Integer classId, StudyPostSaveRequest request) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkPostManage(clazz, loginUser);
+
+        String safeContent = cleanContent(request.getContent());
+        List<MultipartFile> files = getValidFiles(request.getFiles());
+        if (files.size() > MAX_POST_FILE_COUNT) {
+            throw new InvalidStateException("파일은 최대 3개까지 첨부할 수 있습니다.");
+        }
+
+        StudyPost post = new StudyPost();
+        post.setClazz(clazz);
+        post.setUser(loginUser);
+        applyPostRequest(post, request, safeContent);
+        studyPostRepository.save(post);
+
+        savePostFiles(post, files);
+        return post.getPostId();
+    }
+
+    @Transactional
+    public void updatePost(Integer classId, Integer postId, StudyPostSaveRequest request) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkPostManage(clazz, loginUser);
+        StudyPost post = findClassPost(classId, postId);
+
+        String safeContent = cleanContent(request.getContent());
+        List<MultipartFile> newFiles = getValidFiles(request.getFiles());
+
+        List<Integer> deleteFileIds = new ArrayList<>();
+        if (request.getDeleteFileIds() != null) {
+            // 같은 번호가 두 번 오면 아래 개수 비교가 틀어져서 하나로 합침
+            deleteFileIds = new ArrayList<>(new HashSet<>(request.getDeleteFileIds()));
+        }
+
+        List<StudyPostFile> activeFiles = studyPostFileRepository.findPostFiles(postId, FileStatus.ACTIVE);
+        int matchedCount = 0;
+        for (StudyPostFile file : activeFiles) {
+            if (deleteFileIds.contains(file.getFileId())) {
+                matchedCount++;
+            }
+        }
+        // 다른 게시물 파일 번호가 하나라도 섞이면 아무것도 지우지 않음
+        if (matchedCount != deleteFileIds.size()) {
+            throw new ResourceNotFoundException("존재하지 않는 파일입니다.");
+        }
+        if (activeFiles.size() - deleteFileIds.size() + newFiles.size() > MAX_POST_FILE_COUNT) {
+            throw new InvalidStateException("파일은 최대 3개까지 첨부할 수 있습니다.");
+        }
+
+        if (!deleteFileIds.isEmpty()) {
+            studyPostFileRepository.deletePostFiles(postId, deleteFileIds);
+        }
+        applyPostRequest(post, request, safeContent);
+        // DB 칸에 ON UPDATE가 없어서 직접 넣음
+        post.setUpdatedAt(LocalDateTime.now());
+        savePostFiles(post, newFiles);
+    }
+
+    @Transactional
+    public void deletePosts(Integer classId, List<Integer> postIds) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkPostManage(clazz, loginUser);
+        if (postIds == null || postIds.isEmpty()) {
+            throw new InvalidStateException("삭제할 게시물을 선택해주세요.");
+        }
+        // 같은 번호가 두 번 오면 아래 개수 비교가 틀어져서 하나로 합침
+        List<Integer> uniqueIds = new ArrayList<>(new HashSet<>(postIds));
+
+        // 다른 클래스 게시물 번호가 하나라도 섞이면 아무것도 지우지 않음
+        if (studyPostRepository.countClassPosts(classId, uniqueIds) != uniqueIds.size()) {
+            throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+        }
+        // 첨부 행이 게시물을 가리키고 있어서 먼저 지워야 게시물이 지워짐 (디스크 파일은 남음)
+        studyPostFileRepository.deleteByPostIdIn(uniqueIds);
+        studyPostRepository.deleteClassPosts(classId, uniqueIds);
+    }
+
+    @Transactional(readOnly = true)
+    public StudyPostFileDownload getPostFile(Integer classId, Integer postId, Integer fileId) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkStudyAccess(clazz, loginUser);
+
+        StudyPostFile file = studyPostFileRepository.findDownloadFile(classId, postId, fileId, FileStatus.ACTIVE)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 파일입니다."));
+        Resource resource = fileStorageService.loadFile(file.getFileUrl());
+        // 항상 내려받기만 해서 형식을 따로 판별하지 않음
+        return new StudyPostFileDownload(resource, MediaType.APPLICATION_OCTET_STREAM_VALUE, file.getFileName());
+    }
+
     // 강사가 채운 컨텐츠를 관리자에게 검토 요청 (DRAFT -> PENDING)
     @Transactional
     public void requestApproval(Integer classId) {
@@ -266,13 +412,76 @@ public class StudyService {
         if (!classChapterRepository.existsById(new ClassChapterId(classId, request.getChapterId()))) {
             throw new ResourceNotFoundException("존재하지 않는 챕터입니다.");
         }
-        // 화면 DOMPurify만 믿지 않고 저장 전에 script 같은 위험한 태그를 지움 (s, hr은 Tiptap 취소선, 구분선이라 추가)
-        String safeContent = Jsoup.clean(request.getContent(), "", Safelist.relaxed().addTags("s", "hr"),
+        return cleanContent(request.getContent());
+    }
+
+    // 화면 DOMPurify만 믿지 않고 저장 전에 script 같은 위험한 태그를 지움 (s, hr은 Tiptap 취소선, 구분선이라 추가)
+    private String cleanContent(String content) {
+        String safeContent = Jsoup.clean(content, "", Safelist.relaxed().addTags("s", "hr"),
                 new Document.OutputSettings().prettyPrint(false));
         if (Jsoup.parse(safeContent).text().isBlank()) {
             throw new InvalidStateException("내용을 입력해주세요.");
         }
         return safeContent;
+    }
+
+    // 게시물은 클래스 종류, 상태를 따지지 않음: 판매 중지 뒤에도 수강생에게 공지가 필요함
+    private void checkPostManage(ClassEntity clazz, User loginUser) {
+        if (!isClassTutor(clazz, loginUser)) {
+            throw new AuthorizationFailureException("클래스를 만든 강사만 게시물을 관리할 수 있습니다.");
+        }
+    }
+
+    private StudyPost findClassPost(Integer classId, Integer postId) {
+        return studyPostRepository.findClassPost(classId, postId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 게시물입니다."));
+    }
+
+    private void applyPostRequest(StudyPost post, StudyPostSaveRequest request, String safeContent) {
+        post.setType(request.getType());
+        post.setTitle(request.getTitle().trim());
+        post.setContent(safeContent);
+    }
+
+    private List<MultipartFile> getValidFiles(List<MultipartFile> files) {
+        List<MultipartFile> result = new ArrayList<>();
+        if (files == null) {
+            return result;
+        }
+
+        for (MultipartFile file : files) {
+            if (file.isEmpty()) continue;
+
+            String name = file.getOriginalFilename();
+            // 저장 코드가 원래 이름을 경로에 붙이므로 폴더를 벗어나는 이름(../)을 막음
+            if (name == null || name.length() > MAX_FILE_NAME_LENGTH
+                    || name.contains("/") || name.contains("\\") || name.contains("..")) {
+                throw new InvalidStateException("파일 이름이 올바르지 않습니다.");
+            }
+
+            String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+            if (!POST_FILE_EXTENSIONS.contains(extension)) {
+                throw new InvalidStateException("PDF, 이미지(JPG, PNG), ZIP, 문서(PPTX, DOCX, XLSX, HWP, TXT) 파일만 첨부할 수 있습니다.");
+            }
+            if (file.getSize() > MAX_POST_FILE_SIZE) {
+                throw new InvalidStateException("파일은 10MB까지 첨부할 수 있습니다.");
+            }
+            result.add(file);
+        }
+        return result;
+    }
+
+    // DB 저장이 실패해도 이미 저장된 파일은 폴더에 남음
+    private void savePostFiles(StudyPost post, List<MultipartFile> files) {
+        List<String> paths = fileStorageService.storeFiles(files);
+        for (int i = 0; i < files.size(); i++) {
+            StudyPostFile postFile = new StudyPostFile();
+            postFile.setPost(post);
+            postFile.setFileName(files.get(i).getOriginalFilename());
+            postFile.setFileUrl(paths.get(i));
+            postFile.setStatus(FileStatus.ACTIVE);
+            studyPostFileRepository.save(postFile);
+        }
     }
 
     private void applyLectureRequest(Lecture lecture, StudyLectureSaveRequest request, String safeContent) {

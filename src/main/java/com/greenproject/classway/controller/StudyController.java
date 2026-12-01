@@ -4,14 +4,22 @@ import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.StudyDashboardResponse;
 import com.greenproject.classway.dto.StudyLectureResponse;
 import com.greenproject.classway.dto.StudyLectureSaveRequest;
+import com.greenproject.classway.dto.StudyPostFileDownload;
+import com.greenproject.classway.dto.StudyPostResponse;
+import com.greenproject.classway.dto.StudyPostSaveRequest;
 import com.greenproject.classway.service.StudyService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Tag(name = "ClassWay 클래스 학습 API", description = "클래스 학습 페이지(강의실) API 모듈입니다.")
@@ -51,6 +59,57 @@ public class StudyController {
                                                             @RequestParam(required = false) List<Integer> lectureIds) {
         studyService.deleteLectures(classId, lectureIds);
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "학습 게시물 조회 API", description = "구매자, 클래스 강사, 관리자만. 볼 때마다 조회수 1 증가, 수정 화면도 이 API 사용")
+    @GetMapping("/{classId}/posts/{postId}")
+    public ResponseEntity<ApiResponse<StudyPostResponse>> getPost(@PathVariable Integer classId,
+                                                                  @PathVariable Integer postId) {
+        StudyPostResponse result = studyService.getPost(classId, postId);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "학습 게시물 등록 API", description = "클래스를 만든 강사만. multipart/form-data, 첨부 3개까지(파일당 10MB). 새 게시물 번호 반환")
+    @PostMapping(value = "/{classId}/posts", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Integer>> createPost(@PathVariable Integer classId,
+                                                           @Valid @ModelAttribute StudyPostSaveRequest request) {
+        Integer postId = studyService.createPost(classId, request);
+        return ResponseEntity.ok(ApiResponse.ok(postId));
+    }
+
+    @Operation(summary = "학습 게시물 수정 API", description = "클래스를 만든 강사만. multipart/form-data, deleteFileIds로 기존 첨부 삭제, files로 새 첨부 추가")
+    @PatchMapping(value = "/{classId}/posts/{postId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Void>> updatePost(@PathVariable Integer classId,
+                                                        @PathVariable Integer postId,
+                                                        @Valid @ModelAttribute StudyPostSaveRequest request) {
+        studyService.updatePost(classId, postId, request);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "학습 게시물 삭제 API", description = "클래스를 만든 강사만. ?postIds=1,2 처럼 1개 또는 여러 개")
+    @DeleteMapping("/{classId}/posts")
+    public ResponseEntity<ApiResponse<Void>> deletePosts(@PathVariable Integer classId,
+                                                         @RequestParam(required = false) List<Integer> postIds) {
+        studyService.deletePosts(classId, postIds);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "학습 게시물 첨부 다운로드 API", description = "파일 바이너리 응답 (JSON 아님). 구매자, 클래스 강사, 관리자만")
+    @GetMapping("/{classId}/posts/{postId}/files/{fileId}")
+    public ResponseEntity<Resource> getPostFile(@PathVariable Integer classId,
+                                                @PathVariable Integer postId,
+                                                @PathVariable Integer fileId) {
+        StudyPostFileDownload file = studyService.getPostFile(classId, postId, fileId);
+
+        // 강사가 올린 파일이 브라우저에서 열려 실행되지 않게 항상 내려받기(attachment)
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(file.getFileName(), StandardCharsets.UTF_8)
+                .build();
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.getContentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(file.getResource());
     }
 
     @Operation(summary = "클래스 승인 요청 API", description = "클래스를 만든 강사만. DRAFT 상태일 때 PENDING으로 바꿈")
