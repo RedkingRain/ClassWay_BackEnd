@@ -36,6 +36,8 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
@@ -105,6 +107,8 @@ public class SocialAuthService {
         claims.put("from", "SIGNUP".equals(from) ? "SIGNUP" : "LOGIN");
         claims.put("state", UUID.randomUUID().toString());
         claims.put("nonce", UUID.randomUUID().toString());
+        // PKCE 비밀 값, 규칙상 43~128자라 UUID 두 개를 이어 64자로
+        claims.put("codeVerifier", UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", ""));
         return tokenProvider.generateSocialFlowToken(claims);
     }
 
@@ -113,20 +117,25 @@ public class SocialAuthService {
         UserProvider provider = UserProvider.valueOf(claims.get("provider", String.class));
         String state = claims.get("state", String.class);
 
-        // shortcut: 카카오, 네이버는 state만 확인하고 승인 코드를 시작 요청에 묶지 않음(PKCE 없음), 운영 배포 전에 카카오 PKCE S256 추가
+        // 카카오, 네이버는 PKCE(S256)로 승인 코드를 이 시작 요청에 묶음, 구글은 nonce로 확인
         if (provider == UserProvider.KAKAO) {
             return UriComponentsBuilder.fromUriString("https://kauth.kakao.com/oauth/authorize")
                     .queryParam("client_id", kakaoClientId)
                     .queryParam("redirect_uri", callbackUrl(provider))
                     .queryParam("response_type", "code")
                     .queryParam("state", state)
+                    .queryParam("code_challenge", codeChallenge(claims.get("codeVerifier", String.class)))
+                    .queryParam("code_challenge_method", "S256")
                     .build().encode().toUriString();
         } else if (provider == UserProvider.NAVER) {
-            return UriComponentsBuilder.fromUriString("https://nid.naver.com/oauth2.0/authorize")
+            return UriComponentsBuilder.fromUriString("https://nid.naver.com/oauth2/authorize")
                     .queryParam("client_id", naverClientId)
                     .queryParam("redirect_uri", callbackUrl(provider))
                     .queryParam("response_type", "code")
+                    .queryParam("scope", "openid")
                     .queryParam("state", state)
+                    .queryParam("code_challenge", codeChallenge(claims.get("codeVerifier", String.class)))
+                    .queryParam("code_challenge_method", "S256")
                     .build().encode().toUriString();
         } else {
             return UriComponentsBuilder.fromUriString("https://accounts.google.com/o/oauth2/v2/auth")
@@ -162,10 +171,15 @@ public class SocialAuthService {
         if (error != null || code == null) {
             return new CallbackResult("/login?social_error=fail", null);
         }
+        String codeVerifier = claims.get("codeVerifier", String.class);
+        // PKCE를 쓰는 카카오, 네이버만 확인, 배포 전에 받은 시작 쿠키에는 이 값이 없어서 제공자에 요청하기 전에 실패 처리
+        if (codeVerifier == null && !"GOOGLE".equals(claims.get("provider", String.class))) {
+            return new CallbackResult("/login?social_error=fail", null);
+        }
 
         try {
             UserProvider provider = UserProvider.valueOf(claims.get("provider", String.class));
-            SocialUser socialUser = fetchSocialUser(provider, code, state, claims.get("nonce", String.class));
+            SocialUser socialUser = fetchSocialUser(provider, code, claims.get("nonce", String.class), codeVerifier);
 
             Map<String, Object> done = new HashMap<>();
             done.put("stage", "DONE");
@@ -184,12 +198,12 @@ public class SocialAuthService {
         }
     }
 
-    private SocialUser fetchSocialUser(UserProvider provider, String code, String state, String nonce) throws JsonProcessingException {
+    private SocialUser fetchSocialUser(UserProvider provider, String code, String nonce, String codeVerifier) throws JsonProcessingException {
         SocialUser socialUser;
         if (provider == UserProvider.KAKAO) {
-            socialUser = fetchKakao(code);
+            socialUser = fetchKakao(code, codeVerifier);
         } else if (provider == UserProvider.NAVER) {
-            socialUser = fetchNaver(code, state);
+            socialUser = fetchNaver(code, codeVerifier);
         } else {
             socialUser = fetchGoogle(code, nonce);
         }
@@ -202,13 +216,14 @@ public class SocialAuthService {
         return socialUser;
     }
 
-    private SocialUser fetchKakao(String code) throws JsonProcessingException {
+    private SocialUser fetchKakao(String code, String codeVerifier) throws JsonProcessingException {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
         form.add("client_id", kakaoClientId);
         form.add("client_secret", kakaoClientSecret);
         form.add("redirect_uri", callbackUrl(UserProvider.KAKAO));
         form.add("code", code);
+        form.add("code_verifier", codeVerifier);
         JsonNode token = postForm("https://kauth.kakao.com/oauth/token", form);
 
         JsonNode me = getWithBearer("https://kapi.kakao.com/v2/user/me", token.path("access_token").asText(""));
@@ -224,16 +239,17 @@ public class SocialAuthService {
                 textOrNull(account.path("profile"), "nickname"));
     }
 
-    private SocialUser fetchNaver(String code, String state) throws JsonProcessingException {
+    private SocialUser fetchNaver(String code, String codeVerifier) throws JsonProcessingException {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
         form.add("client_id", naverClientId);
         form.add("client_secret", naverClientSecret);
+        form.add("redirect_uri", callbackUrl(UserProvider.NAVER));
         form.add("code", code);
-        form.add("state", state);
-        JsonNode token = postForm("https://nid.naver.com/oauth2.0/token", form);
+        form.add("code_verifier", codeVerifier);
+        JsonNode token = postForm("https://nid.naver.com/oauth2/token", form);
 
-        // 네이버는 실패해도 200으로 error를 보내서 직접 확인
+        // 실패해도 200으로 error를 보낼 수 있어서 직접 확인
         String accessToken = token.path("access_token").asText("");
         if (token.hasNonNull("error") || accessToken.isBlank()) {
             throw new IllegalStateException("네이버 토큰 발급 실패: " + token.path("error").asText());
@@ -245,11 +261,12 @@ public class SocialAuthService {
         }
         JsonNode response = me.path("response");
 
-        // 네이버 이메일은 외부 메일일 수 있고 인증 여부 값이 없어서 항상 ClassWay에서 다시 인증
+        // 가입 편의를 위해 인증 여부 값이 없는 네이버 이메일을 그대로 씀, 남의 이메일이 적힌 네이버 계정이면 그 주소를 먼저 차지할 수 있음(감수)
+        String email = textOrNull(response, "email");
         return new SocialUser(
                 response.path("id").asText(""),
-                textOrNull(response, "email"),
-                false,
+                email,
+                email != null,
                 textOrNull(response, "name"),
                 null);
     }
@@ -324,6 +341,16 @@ public class SocialAuthService {
             return null;
         }
         return value.asText();
+    }
+
+    // 비밀 값 원문 대신 SHA-256 결과만 보내서, 중간에 봐도 원래 값을 알 수 없게
+    static String codeChallenge(String codeVerifier) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256을 쓸 수 없음", e);
+        }
     }
 
     private String callbackUrl(UserProvider provider) {
