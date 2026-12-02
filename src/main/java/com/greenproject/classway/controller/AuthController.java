@@ -5,9 +5,12 @@ import com.greenproject.classway.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import lombok.AllArgsConstructor;
+import java.time.Duration;
 
 @Tag(name="ClassWay 회원 계정 관련 API", description = "회원 계정 관리 API 모듈입니다.")
 @RestController
@@ -15,6 +18,7 @@ import lombok.AllArgsConstructor;
 @AllArgsConstructor
 public class AuthController {
     private final AuthService authService;
+    private static final String REFRESH_COOKIE = "refresh_token";
 
     @Operation(summary = "수강생 회원가입 API", description = "수강생의 회원가입 진행(password 기반)")
     @PostMapping("/signup/student")
@@ -37,7 +41,10 @@ public class AuthController {
     ) {
         LoginResponse result = authService.login(loginRequest);
 
-        return ResponseEntity.ok(ApiResponse.ok(result));
+        // 리프레시 토큰은 JSON 대신 HttpOnly 쿠키로 보내서 JS(XSS)가 읽지 못하게 함
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie(result.getRefreshToken(), Duration.ofDays(7)))
+                .body(ApiResponse.ok(result));
     }
 
     @Operation (summary = "현재 사용자 정보 조회 API", description = "인증된 사용자의 ID, 이메일, 이름, 역할을 반환")
@@ -61,16 +68,18 @@ public class AuthController {
     ) {
         String accessToken = authorization.substring(7);
         authService.logout(accessToken);
-        return ResponseEntity.ok(ApiResponse.ok());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO))
+                .body(ApiResponse.ok());
     }
 
     @Operation(summary = "엑세스 토큰 재발급 API", description = "엑세스 토큰의 짧은 만료 주기로 강제 로그아웃 방지를 위해 리프레시 토큰이 살아 있을 동안 엑세스 토큰 재발급")
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<RefreshResponse>> refresh(
-            @Valid @RequestBody RefreshRequest refreshRequest
+            @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken
     ) {
         // 리프레시 토큰을 이용해 새로운 엑세스 토큰을 재발급 받는 API
-        RefreshResponse response = authService.refresh(refreshRequest);
+        RefreshResponse response = authService.refresh(refreshToken);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
@@ -135,5 +144,18 @@ public class AuthController {
     ) {
         authService.socialCheckEmailSend(emailCheckRequest);
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    private String refreshCookie(String token, Duration maxAge) {
+        return ResponseCookie.from(REFRESH_COOKIE, token)
+                .httpOnly(true)
+                // 현재 서버가 http라 false, https로 배포할 때 true로 바꾸기
+                .secure(false)
+                .sameSite("Lax")
+                // 로그인, 재발급, 로그아웃 요청에만 쿠키가 붙도록 경로 제한
+                .path("/auth")
+                .maxAge(maxAge)
+                .build()
+                .toString();
     }
 }

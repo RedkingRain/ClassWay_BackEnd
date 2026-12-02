@@ -277,8 +277,7 @@ public class AuthService {
 
     // 엑세스 토큰 재발급
     @Transactional(readOnly = true)
-    public RefreshResponse refresh(@Valid RefreshRequest refreshRequest) {
-        String userRefreshToken = refreshRequest.getRefreshToken();
+    public RefreshResponse refresh(String userRefreshToken) {
         // 1. 리프레시 토큰 위/변조 여부 검증
         if (!tokenProvider.validateRefreshToken(userRefreshToken)) {
             // 검증 실패 예외처리
