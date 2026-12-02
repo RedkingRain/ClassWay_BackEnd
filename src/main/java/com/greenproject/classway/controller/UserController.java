@@ -3,11 +3,16 @@ package com.greenproject.classway.controller;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
+import com.greenproject.classway.dto.MyReservationResponse;
+import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
 
     private final UserService userService;   // 실제 처리는 Service에게 맡김
+    private final ReservationService reservationService;
 
     // ==================================================
     // 회원 정보 조회 (MY-001)
@@ -54,6 +60,21 @@ public class UserController {
 
         // 2. 성공 응답(돌려줄 데이터 없음)
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    // ==================================================
+    // 예약·수강 내역 조회 (MY-002)
+    // ==================================================
+    @Operation(summary = "예약·수강 내역 목록 조회 API",
+            description = "마이페이지 예약·수강 내역 화면에서 상태 필터(ALL, UPCOMING, RUNNING, COMPLETED)별로 4건씩 페이징 조회합니다.")
+    @GetMapping("/reservations")
+    public ResponseEntity<ApiResponse<Page<MyReservationResponse>>> getMyReservations(
+            @RequestParam(required = false, defaultValue = "ALL") String status,
+            @PageableDefault(size = 4) Pageable pageable
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                reservationService.getMyReservations(status, pageable)
+        ));
     }
 
 }
