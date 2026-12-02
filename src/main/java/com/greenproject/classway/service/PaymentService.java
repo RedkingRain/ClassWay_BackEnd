@@ -30,6 +30,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.Supplier;
@@ -38,6 +39,10 @@ import java.util.function.Supplier;
 @Service
 @RequiredArgsConstructor
 public class PaymentService {
+
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+    public record RefundPolicyResult(boolean refundable, int refundRate, String reason) {}
 
     private final UserRepository userRepository;
     private final OrderRepository orderRepository;
@@ -688,39 +693,15 @@ public class PaymentService {
         Map<OrderItem, Integer> itemRefundRateMap = new HashMap<>();
         List<Integer> refundedItemIds = new ArrayList<>();
 
-        // 선택된 강의들에 대해 정책 기반 환불 자격 및 환불율 검증
+        // 선택된 강의들에 대해 정책 기반 환불 자격 및 환불율 검증 (evaluateRefundPolicy 공용 메서드 사용)
         for (OrderItem item : targetItemsToRefund) {
-            int rate = 100;
-            if (item.getClazz().getClassType() == ClassType.OFFLINE) {
-                ClassSchedule schedule = item.getSchedule();
-                if (schedule == null) {
-                    throw new InvalidStateException("오프라인 강의 일정이 존재하지 않습니다.");
-                }
-
-                LocalDate today = LocalDate.now();
-                LocalDate classDate = schedule.getStartAt().toLocalDate();
-                long daysBetween = ChronoUnit.DAYS.between(today, classDate);
-
-                if (daysBetween <= 0) {
-                    throw new InvalidStateException("수업 당일 또는 이미 시작된 오프라인 강의는 취소/환불이 불가합니다.");
-                } else if (daysBetween == 1 || daysBetween == 2) {
-                    rate = 50; // 수강일 1~2일 전 50%
-                } else {
-                    rate = 100; // 수강일 3일 전 100%
-                }
-            } else {
-                // 온라인 강의
-                if (payment.getApprovedAt() != null && payment.getApprovedAt().plusDays(7).isBefore(LocalDateTime.now())) {
-                    throw new InvalidStateException("결제 후 7일이 경과하여 환불이 불가합니다.");
-                }
-
-                Reservation reservation = reservationRepository.findByOrderItem(item).orElse(null);
-                if (reservation != null && reservation.getFirstWatchedAt() != null) {
-                    throw new InvalidStateException("이미 수강을 시작한(진도율 7% 이상) 강의는 환불이 불가합니다.");
-                }
-                rate = 100; // 결제 후 7일 이내 & 미수강 100%
+            Reservation reservation = reservationRepository.findByOrderItem(item).orElse(null);
+            RefundPolicyResult policy = evaluateRefundPolicy(item, payment, reservation);
+            if (!policy.refundable()) {
+                throw new InvalidStateException(policy.reason());
             }
 
+            int rate = policy.refundRate();
             int itemRefundAmount = (int) Math.round(item.getFinalItemPrice() * (rate / 100.0));
             totalRefundAmount += itemRefundAmount;
             if (rate < minRefundRate) {
@@ -734,14 +715,21 @@ public class PaymentService {
                 ? request.getReason()
                 : "고객 요청에 의한 결제 취소";
 
-        // 토스페이먼츠 취소 호출 (부분 취소 또는 전액 취소, 품목 ID 기반 고정 멱등키 적용)
+        // 동일한 품목 조합이 다른 순서([20, 10] vs [10, 20])로 재요청되더라도
+        // 토스 Idempotency-Key가 동일하게 생성되도록 오름차순 정렬
         String idempotencySuffix = refundedItemIds.stream()
+                .sorted()
                 .map(String::valueOf)
                 .reduce((a, b) -> a + "-" + b)
                 .orElse("ALL");
-        TossCancelResponse tossCancelResponse = cancelTossPaymentWithKey(
-                payment.getPaymentKey(), reason, totalRefundAmount, idempotencySuffix
-        );
+
+        // 실결제 금액이 0원인 건은 토스 취소 API 호출 시 400 에러가 발생하므로 0원 초과 시에만 호출
+        TossCancelResponse tossCancelResponse = null;
+        if (totalRefundAmount > 0) {
+            tossCancelResponse = cancelTossPaymentWithKey(
+                    payment.getPaymentKey(), reason, totalRefundAmount, idempotencySuffix
+            );
+        }
 
         // [공식 가이드 검증] cancels.cancelStatus == "DONE" 여부 확인
         String tossCancelStatus = "DONE";
@@ -814,11 +802,14 @@ public class PaymentService {
         // 2. 과거 환불 내역 합계 + 이번 환불액 합산
         int accumulatedRefundAmount = previousRefundAmount + totalRefundAmount;
 
-        // 3. 남은 PAID 강의가 없고, 누적 환불 총액이 결제 원금과 일치(100% 전액 환불)하는 경우에 최종 REFUNDED 처리
-        boolean isFullOrderRefund = !hasRemainingPaidItems && (accumulatedRefundAmount >= payment.getAmount());
+        // 3. 주문(Order) 상태는 '남은 PAID 강의가 없는지' 기준으로 판단 (50% 위약금 환불로 전체 품목이 취소된 경우도 REFUNDED)
+        boolean isAllOrderItemsRefunded = !hasRemainingPaidItems;
 
-        order.setStatus(isFullOrderRefund ? OrderStatus.REFUNDED : OrderStatus.PARTIAL_REFUNDED);
-        payment.setStatus(isFullOrderRefund ? PaymentStatus.CANCELED : PaymentStatus.PARTIAL_CANCELED);
+        // 4. 결제(Payment) 상태는 토스페이먼츠 기준과 동일하게 '실제 누적 환불액 == 결제 원금'일 때만 전액 취소(CANCELED)
+        boolean isFullPaymentAmountCanceled = isAllOrderItemsRefunded && (accumulatedRefundAmount >= payment.getAmount());
+
+        order.setStatus(isAllOrderItemsRefunded ? OrderStatus.REFUNDED : OrderStatus.PARTIAL_REFUNDED);
+        payment.setStatus(isFullPaymentAmountCanceled ? PaymentStatus.CANCELED : PaymentStatus.PARTIAL_CANCELED);
         orderRepository.save(order);
         paymentRepository.save(payment);
 
@@ -829,7 +820,7 @@ public class PaymentService {
                 .refundAmount(totalRefundAmount)
                 .refundRate(minRefundRate)
                 .refundMethod(formatRefundMethod(tossCancelResponse, payment))
-                .status(isFullOrderRefund ? "REFUNDED" : "PARTIAL_REFUNDED")
+                .status(isAllOrderItemsRefunded ? "REFUNDED" : "PARTIAL_REFUNDED")
                 .cancelStatus(tossCancelStatus)
                 .canceledAt(canceledAt)
                 .message("환불이 정상적으로 완료되었습니다.")
@@ -1069,10 +1060,49 @@ public class PaymentService {
     }
 
     /**
-     * 주문 번호(orderNo)를 기준으로 토스페이먼츠 단건 결제 조회 API 호출
-     * (결제 승인 타임아웃, 상태 재확인 및 스케줄러 IN_PROGRESS 동기화 시 사용)
+     * 강의 유형별 취소·환불 가능 여부 및 환불율(100% / 50% / 0%) 판별
+     * (실제 환불 실행과 사전 조회의 정책 불일치를 막기 위해 단일 메서드로 통합)
      */
-    private TossApproveResponse fetchTossPaymentSingle(String orderNo) {
+    public RefundPolicyResult evaluateRefundPolicy(OrderItem item, Payment payment, Reservation reservation) {
+        if (item.getClazz().getClassType() == ClassType.OFFLINE) {
+            ClassSchedule schedule = item.getSchedule();
+            if (schedule == null) {
+                return new RefundPolicyResult(false, 0, "오프라인 강의 일정이 존재하지 않습니다.");
+            }
+            LocalDate today = LocalDate.now(KST);
+            LocalDate classDate = schedule.getStartAt().toLocalDate();
+            long daysBetween = ChronoUnit.DAYS.between(today, classDate);
+
+            if (daysBetween <= 0) {
+                return new RefundPolicyResult(false, 0, "수업 당일 또는 이미 시작된 오프라인 강의는 취소/환불이 불가합니다.");
+            } else if (daysBetween <= 2) {
+                return new RefundPolicyResult(true, 50, null);
+            } else {
+                return new RefundPolicyResult(true, 100, null);
+            }
+        }
+
+        // 온라인 강의: KST 날짜 기준 결제일로부터 10일 이내 & 강의 미시청 시 100% 환불
+        LocalDateTime baseTime = payment.getApprovedAt() != null
+                ? payment.getApprovedAt()
+                : item.getOrder().getOrderedAt();
+        if (baseTime != null) {
+            long daysSinceApproved = ChronoUnit.DAYS.between(baseTime.toLocalDate(), LocalDate.now(KST));
+            if (daysSinceApproved > 10) {
+                return new RefundPolicyResult(false, 0, "결제 후 10일이 경과하여 환불이 불가합니다.");
+            }
+        }
+        if (reservation != null && reservation.getFirstWatchedAt() != null) {
+            return new RefundPolicyResult(false, 0, "이미 수강을 시작한 강의는 환불이 불가합니다.");
+        }
+        return new RefundPolicyResult(true, 100, null);
+    }
+
+    /**
+     * 주문 번호(orderNo)를 기준으로 토스페이먼츠 단건 결제 조회 API 호출
+     * (결제 승인 타임아웃, 상태 재확인, 상세 결제 내역 조회 및 스케줄러 IN_PROGRESS 동기화 시 사용)
+     */
+    public TossApproveResponse fetchTossPaymentSingle(String orderNo) {
         String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
         RestClient restClient = createTimeoutRestClient();
 
@@ -1143,7 +1173,7 @@ public class PaymentService {
     /**
      * 주문 상품 목록을 바탕으로 대표 주문명 생성 (예: "Spring Boot 강의 외 2건")
      */
-    private String buildOrderName(List<OrderItem> orderItems) {
+    public String buildOrderName(List<OrderItem> orderItems) {
         if (orderItems == null || orderItems.isEmpty()) {
             return "클래스 결제";
         }
@@ -1171,7 +1201,7 @@ public class PaymentService {
     /**
      * 토스 결제 승인 응답에서 결제 수단(신용카드/간편결제 등)을 가독성 있는 문자열로 포맷팅
      */
-    private String formatPaymentMethod(TossApproveResponse toss) {
+    public String formatPaymentMethod(TossApproveResponse toss) {
         if (toss == null) return "결제 완료";
         if (toss.getCard() != null) {
             String issuer = mapCardIssuerName(toss.getCard().getIssuerCode());

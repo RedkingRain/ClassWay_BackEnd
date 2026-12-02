@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -83,4 +84,7 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
     );
 
     Optional<Reservation> findByOrderItem(OrderItem orderItem);
+
+    // 취소·환불 신청 화면에서 주문 항목별 수강 시작 여부 일괄 조회 (N+1 방지)
+    List<Reservation> findByOrderItemIn(Collection<OrderItem> orderItems);
 }
