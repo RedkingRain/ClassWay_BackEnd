@@ -1,6 +1,8 @@
 package com.greenproject.classway.controller;
 
 import com.greenproject.classway.dto.ApiResponse;
+import com.greenproject.classway.dto.ClassQnaCreateRequest;
+import com.greenproject.classway.dto.ClassQnaListResponse;
 import com.greenproject.classway.dto.StudyDashboardResponse;
 import com.greenproject.classway.dto.StudyLectureResponse;
 import com.greenproject.classway.dto.StudyLectureSaveRequest;
@@ -42,6 +44,25 @@ public class StudyController {
                                                                         @PathVariable Integer lectureId) {
         StudyLectureResponse result = studyService.getLecture(classId, lectureId);
         return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "강의 질문 목록 조회 API", description = "구매자, 클래스 강사, 관리자만. 최신순, size 기본 5, 최대 20")
+    @GetMapping("/{classId}/lectures/{lectureId}/qnas")
+    public ResponseEntity<ApiResponse<ClassQnaListResponse>> getLectureQnas(@PathVariable Integer classId,
+                                                                            @PathVariable Integer lectureId,
+                                                                            @RequestParam(defaultValue = "0") int page,
+                                                                            @RequestParam(defaultValue = "5") int size) {
+        ClassQnaListResponse result = studyService.getLectureQnas(classId, lectureId, page, size);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "강의 질문 등록 API", description = "수강생만(강사, 관리자 403). 같은 강의 수강생에게 공개, isSecret이 true면 400. 등록하면 클래스 강사에게 알림. 새 질문 번호 반환")
+    @PostMapping("/{classId}/lectures/{lectureId}/qnas")
+    public ResponseEntity<ApiResponse<Integer>> createLectureQna(@PathVariable Integer classId,
+                                                                 @PathVariable Integer lectureId,
+                                                                 @Valid @RequestBody ClassQnaCreateRequest request) {
+        Integer qnaId = studyService.createLectureQna(classId, lectureId, request);
+        return ResponseEntity.ok(ApiResponse.ok(qnaId));
     }
 
     @Operation(summary = "강의 컨텐츠 수정 API", description = "클래스를 만든 강사만. 챕터를 바꾸면 새 챕터 맨 끝으로 감")
