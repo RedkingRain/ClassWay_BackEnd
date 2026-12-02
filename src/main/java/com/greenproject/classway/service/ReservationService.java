@@ -58,9 +58,6 @@ public class ReservationService {
         );
 
         List<Reservation> reservations = reservationPage.getContent();
-        if (reservations.isEmpty()) {
-            return Page.empty(safePageable);
-        }
 
         Map<Integer, Payment> paymentMap = getPaymentMap(reservations);
         Map<Integer, Long> lectureCountMap = getOnlineLectureCountMap(reservations);
