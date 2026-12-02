@@ -54,6 +54,12 @@ import com.greenproject.classway.service.file.FileStorageService;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
+import com.greenproject.classway.dto.ClassQnaCreateRequest;
+import com.greenproject.classway.dto.ClassQnaListResponse;
+import com.greenproject.classway.entity.ClassQna;
+import com.greenproject.classway.global.AlarmType;
+import com.greenproject.classway.repository.ClassQnaRepository;
+import org.springframework.data.domain.Page;
 
 // 클래스 학습 페이지 (STUDY-001 ~ 004)
 @Service
@@ -69,6 +75,8 @@ public class StudyService {
     private final ClassScheduleRepository classScheduleRepository;
     private final StudyPostFileRepository studyPostFileRepository;
     private final FileStorageService fileStorageService;
+    private final ClassQnaRepository classQnaRepository;
+    private final AlarmService alarmService;
 
     // 수업이 끝난(COMPLETED) 수강생도 공지와 자료는 계속 볼 수 있게 함
     private static final List<ReservationStatus> STUDY_STATUSES =
@@ -86,6 +94,7 @@ public class StudyService {
     private static final int MAX_FILE_NAME_LENGTH = 100; // file_url(255자)에 UUID와 폴더 경로가 같이 들어감
     private static final List<String> POST_FILE_EXTENSIONS =        // html, svg처럼 브라우저에서 실행될 수 있는 형식은 받지 않음
             List.of("pdf", "jpg", "jpeg", "png", "zip", "pptx", "docx", "xlsx", "hwp", "txt");
+    private static final int MAX_LECTURE_QNA_PAGE_SIZE = 20;
 
 
     @Transactional(readOnly = true)
@@ -130,8 +139,7 @@ public class StudyService {
         // 강의를 찾기 전에 막아야 미구매자가 강의 번호로 존재 여부를 알 수 없음
         checkStudyAccess(clazz, loginUser);
 
-        Lecture lecture = lectureRepository.findClassLecture(classId, lectureId)
-                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+        Lecture lecture = findClassLecture(classId, lectureId);
 
         List<StudyDashboardResponse.ChapterInfo> chapterInfos = getChapterInfos(classId);
 
@@ -177,11 +185,80 @@ public class StudyService {
                 .build();
     }
 
+    @Transactional(readOnly = true)
+    public ClassQnaListResponse getLectureQnas(Integer classId, Integer lectureId, int page, int size) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkStudyAccess(clazz, loginUser);
+
+        // 다른 클래스 강의 번호로 그 강의 질문을 보지 못하게 이 클래스 강의인지 확인
+        findClassLecture(classId, lectureId);
+
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), MAX_LECTURE_QNA_PAGE_SIZE);
+        Page<ClassQna> qnaPage = classQnaRepository.findLectureQnaList(lectureId, PageRequest.of(safePage, safeSize));
+
+        // 강의 질문은 비밀글이 없어서 모두 볼 수 있음
+        List<ClassQnaListResponse.QnaItem> items = new ArrayList<>();
+        for (ClassQna qna : qnaPage.getContent()) {
+            items.add(ClassQnaListResponse.QnaItem.builder()
+                    .qnaId(qna.getQnaId())
+                    .writerNickname(qna.getUser().getNickname())
+                    .isSecret(false)
+                    .isAnswered(qna.getAnswer() != null)
+                    .canView(true)
+                    .question(qna.getQuestion())
+                    .answer(qna.getAnswer())
+                    .answeredAt(qna.getAnsweredAt())
+                    .createdAt(qna.getCreatedAt())
+                    .build());
+        }
+
+        return ClassQnaListResponse.builder()
+                .qnas(items)
+                .totalCount(qnaPage.getTotalElements())
+                .hasNext(qnaPage.hasNext())
+                .build();
+    }
+
+    @Transactional
+    public Integer createLectureQna(Integer classId, Integer lectureId, ClassQnaCreateRequest request) {
+        User loginUser = getLoginUser();
+        ClassEntity clazz = findClass(classId);
+        checkStudyAccess(clazz, loginUser);
+
+        // 강사가 자기에게 질문하고 자기 알림을 받는 일 막기 (관리자도 수강생이 아님)
+        if (isClassTutor(clazz, loginUser) || loginUser.getRole() == UserRole.ADMIN) {
+            throw new AuthorizationFailureException("수강생만 강의 질문을 등록할 수 있습니다.");
+        }
+
+        // 강의 질문은 같은 강의 수강생 모두에게 공개라서, 비밀글 요청을 공개로 몰래 바꾸지 않고 거절
+        if (Boolean.TRUE.equals(request.getIsSecret())) {
+            throw new InvalidStateException("강의 질문은 비밀글로 등록할 수 없습니다.");
+        }
+
+        Lecture lecture = findClassLecture(classId, lectureId);
+
+        ClassQna qna = new ClassQna();
+        qna.setClazz(clazz);
+        qna.setLecture(lecture);
+        qna.setUser(loginUser);
+        qna.setQuestion(request.getQuestion().trim());
+        qna.setIsSecret(false);
+        classQnaRepository.save(qna);
+
+        // 같은 트랜잭션이라 질문 저장이 실패하면 알림도 같이 취소됨
+        alarmService.send(clazz.getTutor().getUser(), AlarmType.QNA,
+                "[" + clazz.getTitle() + "] 새 강의 질문이 등록되었습니다.",
+                "/study/" + classId + "/" + lectureId);
+
+        return qna.getQnaId();
+    }
+
     @Transactional
     public void updateLecture(Integer classId, Integer lectureId, StudyLectureSaveRequest request) {
         checkLectureManage(classId);
-        Lecture lecture = lectureRepository.findClassLecture(classId, lectureId)
-                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+        Lecture lecture = findClassLecture(classId, lectureId);
         String safeContent = validateLectureRequest(classId, request);
 
         if (!lecture.getChapterId().equals(request.getChapterId())) {
@@ -377,6 +454,12 @@ public class StudyService {
     // 공개 상태는 따지지 않음: 비공개로 바뀐 뒤에도 산 사람과 강사는 들어와야 함
     private ClassEntity findClass(Integer classId) {
         return classEntityRepository.findById(classId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+    }
+
+    // 강의 번호만으로 찾으면 다른 클래스 강의가 열려서 클래스 번호도 같이 확인
+    private Lecture findClassLecture(Integer classId, Integer lectureId) {
+        return lectureRepository.findClassLecture(classId, lectureId)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
     }
 

@@ -20,6 +20,11 @@ public class ClassQna {
     @JoinColumn(name = "class_id", nullable = false)
     private ClassEntity clazz;
 
+    // NULL이면 클래스 상세 Q&A, 값이 있으면 강의 질문
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "lecture_id")
+    private Lecture lecture;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
