@@ -148,8 +148,8 @@ public class ReservationService {
         if (statusFilter == null) {
             return "ALL";
         }
-        return switch (statusFilter.trim().toUpperCase()) {
-            case "UPCOMING", "RUNNING", "COMPLETED" -> statusFilter.trim().toUpperCase();
+        return switch (statusFilter.trim().toUpperCase(Locale.ROOT)) {
+            case "UPCOMING", "RUNNING", "COMPLETED" -> statusFilter.trim().toUpperCase(Locale.ROOT);
             default -> "ALL";
         };
     }
