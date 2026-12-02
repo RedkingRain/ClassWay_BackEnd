@@ -4,7 +4,10 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
+import org.springframework.data.domain.Page;
 
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 
 public class PaymentDto {
@@ -126,6 +129,7 @@ public class PaymentDto {
             private String number;
             private String cardType;
             private String ownerType;
+            private Integer installmentPlanMonths; // 토스 응답의 할부 개월 수 (0: 일시불, N: N개월)
         }
 
         @Getter @Setter @NoArgsConstructor @AllArgsConstructor
@@ -220,5 +224,139 @@ public class PaymentDto {
         private String cancelStatus;                // 토스 취소 처리 상태 ("DONE" 등)
         private String canceledAt;                  // 취소 완료 일시
         private String message;
+    }
+
+    // =========================================================================
+    // 마이페이지 결제 내역 / 상세 주문 / 취소·환불 조회용 DTO
+    // =========================================================================
+
+    // [GET /payment/orders] 결제 내역 목록 단건 응답 DTO
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class OrderListItemResponse {
+        private LocalDateTime orderedAt;  // 결제(주문) 일시
+        private String orderNo;           // 주문 번호
+        private Integer finalAmount;      // 최종 결제 금액
+        private String status;            // 주문 상태 (PAID, PARTIAL_REFUNDED, REFUNDED)
+        private String orderName;         // 대표 주문명 (예: "마카롱 만들기 외 1건")
+        private String orderType;         // 짧은 결제 수단명 (예: "카드", "간편결제", "계좌이체")
+        private LocalDateTime canceledAt; // 최근 환불 완료 일시 (미취소 건은 null)
+        private String thumbnailUrl;      // 대표 클래스 썸네일 이미지 URL
+    }
+
+    // [GET /payment/orders/{order_no}/order_detail] 취소·환불 신청용 주문 요약 + 상품 목록 응답 DTO
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class RefundDetailResponse {
+        private String orderNo;
+        private LocalDateTime orderedAt;
+        private List<RefundDetailItemResponse> items;
+    }
+
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class RefundDetailItemResponse {
+        private Integer orderItemId;        // 주문 상품 번호 (부분 취소 요청 시 식별자)
+        private String status;              // 주문 상품 상태 (PAID)
+        private String thumbnailUrl;        // 강의 배너(썸네일) 이미지
+        private String classTitle;          // 강의명
+        private String classType;           // 강의 타입 (ONLINE / OFFLINE)
+        private ClassDetailInfo classDetail;// 온라인/오프라인별 상세 정보
+        private Integer finalItemPrice;     // 강의 최종 결제 금액
+        private boolean refundable;         // 환불 가능 여부
+        private Integer refundRate;         // 예상 환불 비율 (100, 50, 0)
+        private String nonRefundableReason; // 환불 불가 시 사유 메시지 (가능하면 null)
+        private Integer pointDiscount;      // 적용된 포인트 금액 (미개발 상태 -> 0)
+        private Integer couponDiscount;     // 적용된 쿠폰 할인 금액 (미개발 상태 -> 0)
+        private Integer pointSave;          // 적립 포인트 (미개발 상태 -> 0)
+    }
+
+    // 온라인/오프라인 강의 상세 정보 공용 DTO
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class ClassDetailInfo {
+        private Long lectureCount;             // 온라인: VOD 총 강의 수
+        private Integer accessDays;            // 온라인: 수강 가능 일수 (null이면 기간 제한 없음)
+        private LocalDateTime scheduleStartAt; // 오프라인: 수업 시작 일시
+        private LocalTime runningTime;         // 오프라인: 수업 진행 시간
+        private String address;                // 오프라인: 수업 장소 주소
+        private String region;                 // 오프라인: 지역명
+        private Integer quantity;              // 인원 수 (옵션 미구현으로 quantity만 제공)
+    }
+
+    // [GET /payment/orders/{order_no}/items] 상세 주문 내역 - 주문 요약 및 항목 페이징 응답 DTO
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class OrderItemsDetailResponse {
+        private LocalDateTime orderedAt;
+        private String orderNo;
+        private String orderStatus;
+        private Integer totalAmount;    // 총 상품 금액
+        private Integer couponDiscount; // 주문 전체 쿠폰 할인
+        private Integer pointUsed;      // 주문 전체 포인트 사용
+        private Integer finalAmount;    // 최종 결제 금액
+        private Page<OrderItemSummary> items; // 주문 강의 목록 (한 페이지 4건)
+    }
+
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class OrderItemSummary {
+        private Integer orderItemId;
+        private Integer classId;            // 클래스 ID (상세 페이지 이동 등 활용)
+        private String status;              // PAID
+        private String classType;
+        private String classTitle;
+        private String thumbnailUrl;
+        private ClassDetailInfo classDetail;
+        private Integer finalItemPrice;
+    }
+
+    // [GET /payment/orders/{order_no}/payment] 상세 결제 내역 응답 DTO (토스 조회 기반)
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class PaymentDetailResponse {
+        private String paymentMethod;  // 예: "신용카드 (국민 ****1234)"
+        private String installment;    // 예: "일시불", "3개월"
+        private String approvedAt;     // 토스 승인 일시
+        private String paymentResult;  // 예: "승인 완료", "승인 취소", "부분 취소"
+    }
+
+    // [GET /payment/orders/{order_no}/refunds] 취소·환불 내역 응답 DTO (한 페이지 3건)
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class RefundHistoryResponse {
+        private String classTitle;        // 취소 클래스명
+        private LocalDateTime requestedAt;// 취소 신청 일시
+        private LocalDateTime processedAt;// 취소 처리(환불 완료) 일시
+        private String reason;            // 취소 사유
+        private Integer cancelAmount;     // 원래 상품 결제 금액 (orderItem.finalItemPrice)
+        private Integer refundAmount;     // 실제 환불 금액 (환불율 반영)
+        private Integer refundRate;       // 적용된 환불율 (100 또는 50)
+        private String refundStatus;      // 환불 처리 상태 ("환불 완료")
+    }
+
+    // [GET /payment/orders/{order_no}/receipt] 영수증 조회 응답 DTO
+    @Getter
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class ReceiptResponse {
+        private String receiptUrl; // 토스페이먼츠 영수증 URL (거래명세서는 미사용)
     }
 }
