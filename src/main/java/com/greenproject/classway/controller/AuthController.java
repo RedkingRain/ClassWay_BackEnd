@@ -1,24 +1,36 @@
 package com.greenproject.classway.controller;
 
 import com.greenproject.classway.dto.*;
+import com.greenproject.classway.exceptions.InvalidStateException;
 import com.greenproject.classway.service.AuthService;
+import com.greenproject.classway.service.SocialAuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import lombok.AllArgsConstructor;
+
+import java.net.URI;
 import java.time.Duration;
 
 @Tag(name="ClassWay 회원 계정 관련 API", description = "회원 계정 관리 API 모듈입니다.")
 @RestController
 @RequestMapping("/auth")
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class AuthController {
     private final AuthService authService;
+    private final SocialAuthService socialAuthService;
     private static final String REFRESH_COOKIE = "refresh_token";
+    private static final String SOCIAL_FLOW_COOKIE = "social_flow";
+
+    // 소셜 인증 뒤 돌아갈 프론트 주소, 요청 값이 아니라 설정 값으로 고정 (다른 사이트로 보내는 공격 방지)
+    @Value("${FRONT_URL:http://localhost:5173}")
+    private String frontUrl;
 
     @Operation(summary = "수강생 회원가입 API", description = "수강생의 회원가입 진행(password 기반)")
     @PostMapping("/signup/student")
@@ -146,14 +158,113 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    @Operation(summary = "소셜 인증 시작 API", description = "흐름 쿠키를 만들고 카카오, 네이버, 구글 인증 화면으로 이동 (from: LOGIN 또는 SIGNUP)")
+    @GetMapping("/social/{provider}/start")
+    public ResponseEntity<Void> socialStart(
+            @PathVariable String provider,
+            @RequestParam(required = false) String from
+    ) {
+        try {
+            String flowToken = socialAuthService.startToken(provider, from);
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .header(HttpHeaders.SET_COOKIE, socialFlowCookie(flowToken, Duration.ofMinutes(10)))
+                    .location(URI.create(socialAuthService.authorizeUrl(flowToken)))
+                    .build();
+        } catch (InvalidStateException e) {
+            // 화면 이동 요청이라 JSON 오류 대신 로그인 화면으로 보냄
+            return redirectToFront("/login?social_error=fail", null);
+        }
+    }
+
+    @Operation(summary = "소셜 인증 콜백 API", description = "소셜 서비스가 code, state를 붙여 보내는 주소, 확인 후 프론트 결과 화면으로 이동")
+    @GetMapping("/social/{provider}/callback")
+    public ResponseEntity<Void> socialCallback(
+            @PathVariable String provider,
+            @CookieValue(name = SOCIAL_FLOW_COOKIE, required = false) String flowToken,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String error
+    ) {
+        SocialAuthService.CallbackResult result = socialAuthService.handleCallback(provider, flowToken, state, code, error);
+        return redirectToFront(result.getRedirectPath(), result.getFlowToken());
+    }
+
+    @Operation(summary = "소셜 인증 상태 조회 API", description = "기존 회원이면 MEMBER, 아니면 SIGNUP과 미리 채울 정보")
+    @GetMapping("/social/flow")
+    public ResponseEntity<ApiResponse<SocialFlowResponse>> socialFlow(
+            @CookieValue(name = SOCIAL_FLOW_COOKIE, required = false) String flowToken
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(socialAuthService.getFlow(flowToken)));
+    }
+
+    @Operation(summary = "소셜 가입 이메일 인증번호 확인 API", description = "인증번호가 맞으면 그 이메일을 흐름 쿠키에 기록 (발송은 /auth/email_check)")
+    @PostMapping("/social/email_code_check")
+    public ResponseEntity<ApiResponse<Void>> socialEmailCodeCheck(
+            @CookieValue(name = SOCIAL_FLOW_COOKIE, required = false) String flowToken,
+            @Valid @RequestBody EmailVerifyRequest emailVerifyRequest
+    ) {
+        String nextToken = socialAuthService.verifyEmail(flowToken, emailVerifyRequest);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, socialFlowCookie(nextToken, Duration.ofMinutes(10)))
+                .body(ApiResponse.ok());
+    }
+
+    @Operation(summary = "소셜 로그인 API", description = "이미 가입한 소셜 회원 로그인")
+    @PostMapping("/social/login")
+    public ResponseEntity<ApiResponse<LoginResponse>> socialLogin(
+            @CookieValue(name = SOCIAL_FLOW_COOKIE, required = false) String flowToken
+    ) {
+        return socialLoginResponse(socialAuthService.login(flowToken));
+    }
+
+    @Operation(summary = "소셜 회원가입 API", description = "추가 정보와 약관 동의로 수강생 가입 후 바로 로그인")
+    @PostMapping("/social/signup")
+    public ResponseEntity<ApiResponse<LoginResponse>> socialSignup(
+            @CookieValue(name = SOCIAL_FLOW_COOKIE, required = false) String flowToken,
+            @Valid @RequestBody SocialSignupRequest socialSignupRequest
+    ) {
+        return socialLoginResponse(socialAuthService.signup(flowToken, socialSignupRequest));
+    }
+
+    // 리프레시 쿠키는 발급하고, 다 쓴 흐름 쿠키는 지움
+    private ResponseEntity<ApiResponse<LoginResponse>> socialLoginResponse(LoginResponse result) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie(result.getRefreshToken(), Duration.ofDays(7)))
+                .header(HttpHeaders.SET_COOKIE, socialFlowCookie("", Duration.ZERO))
+                .body(ApiResponse.ok(result));
+    }
+
+    // 성공이면 새 흐름 쿠키, 실패면 흐름 쿠키를 지우고 프론트로 이동
+    private ResponseEntity<Void> redirectToFront(String path, String flowToken) {
+        String cookie;
+        if (flowToken != null) {
+            cookie = socialFlowCookie(flowToken, Duration.ofMinutes(10));
+        } else {
+            cookie = socialFlowCookie("", Duration.ZERO);
+        }
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header(HttpHeaders.SET_COOKIE, cookie)
+                .location(URI.create(frontUrl + path))
+                .build();
+    }
+
     private String refreshCookie(String token, Duration maxAge) {
-        return ResponseCookie.from(REFRESH_COOKIE, token)
+        // 로그인, 재발급, 로그아웃 요청에만 쿠키가 붙도록 경로 제한
+        return httpOnlyCookie(REFRESH_COOKIE, token, "/auth", maxAge);
+    }
+
+    private String socialFlowCookie(String token, Duration maxAge) {
+        // 소셜 인증 API에만 붙도록 경로 제한
+        return httpOnlyCookie(SOCIAL_FLOW_COOKIE, token, "/auth/social", maxAge);
+    }
+
+    private String httpOnlyCookie(String name, String value, String path, Duration maxAge) {
+        return ResponseCookie.from(name, value)
                 .httpOnly(true)
-                // 현재 서버가 http라 false, https로 배포할 때 true로 바꾸기
+                // 현재 서버가 http라 false, https로 배포할 때 true로 바꾸기 (리프레시, 흐름 쿠키 모두)
                 .secure(false)
                 .sameSite("Lax")
-                // 로그인, 재발급, 로그아웃 요청에만 쿠키가 붙도록 경로 제한
-                .path("/auth")
+                .path(path)
                 .maxAge(maxAge)
                 .build()
                 .toString();

@@ -1,6 +1,7 @@
 package com.greenproject.classway.repository;
 
 import com.greenproject.classway.entity.User;
+import com.greenproject.classway.global.UserProvider;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -21,4 +22,9 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.email = :email")
     Optional<User> findByEmailForUpdate(@Param("email") String email);
+
+    // 소셜 회원은 이메일이 아니라 제공자 쪽 회원 번호로 찾음 (이메일은 바뀔 수 있음)
+    @Query("SELECT u FROM User u WHERE u.provider = :provider AND u.providerUserId = :providerUserId")
+    Optional<User> findSocialUser(@Param("provider") UserProvider provider,
+                                  @Param("providerUserId") String providerUserId);
 }
