@@ -50,6 +50,7 @@ public class StudyDashboardResponse {
     public static class PostInfo {
         private final Integer postId;
         private final String type;             // NOTICE / MATERIAL
+        private final Boolean isPinned;        // 공지 앞 핀 아이콘
         private final String title;
         private final LocalDateTime createdAt;
         private final Integer viewCount;

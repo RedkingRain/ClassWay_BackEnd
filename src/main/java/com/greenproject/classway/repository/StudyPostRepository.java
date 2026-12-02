@@ -11,12 +11,15 @@ import java.util.List;
 import java.util.Optional;
 
 public interface StudyPostRepository extends JpaRepository<StudyPost, Integer> {
-    // 학습 게시판 목록: 공지를 맨 위에, 같은 구분 안에서는 최신순
+    // 학습 게시판 목록: 고정 공지 -> 공지 -> 자료, 같은 묶음 안에서는 최신순 (자료는 고정 값이 있어도 무시)
     @Query("""
             SELECT p
             FROM StudyPost p
             WHERE p.clazz.classId = :classId
-            ORDER BY CASE WHEN p.type = :notice THEN 0 ELSE 1 END, p.createdAt DESC, p.postId DESC
+            ORDER BY CASE WHEN p.type = :notice AND p.isPinned = true THEN 0
+                                      WHEN p.type = :notice THEN 1
+                                      ELSE 2 END,
+                                 p.createdAt DESC, p.postId DESC
             """)
     List<StudyPost> findBoardList(@Param("classId") Integer classId,
                                   @Param("notice") StudyPostType notice);
