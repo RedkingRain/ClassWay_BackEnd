@@ -4,6 +4,7 @@ import com.greenproject.classway.entity.OrderItem;
 import com.greenproject.classway.entity.Reservation;
 import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ReservationStatus;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -87,4 +88,76 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
 
     // 취소·환불 신청 화면에서 주문 항목별 수강 시작 여부 일괄 조회 (N+1 방지)
     List<Reservation> findByOrderItemIn(Collection<OrderItem> orderItems);
+
+    // 마이페이지 예약·수강 내역 목록 조회 (상태 탭 필터 + 4건 페이징)
+    @Query(value = """
+            SELECT r
+            FROM Reservation r
+            JOIN FETCH r.clazz c
+            LEFT JOIN FETCH r.schedule s
+            JOIN FETCH r.orderItem oi
+            JOIN FETCH oi.order o
+            WHERE r.user.id = :userId
+              AND r.status IN :targetStatuses
+              AND (
+                   :filter = 'ALL'
+                OR (:filter = 'UPCOMING' AND (
+                        (c.classType = com.greenproject.classway.global.ClassType.OFFLINE
+                         AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                         AND s IS NOT NULL AND s.startAt > :now)
+                     OR (c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                         AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                         AND r.firstWatchedAt IS NULL)
+                ))
+                OR (:filter = 'RUNNING' AND (
+                        c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                    AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                    AND r.firstWatchedAt IS NOT NULL
+                ))
+                OR (:filter = 'COMPLETED' AND (
+                        (c.classType = com.greenproject.classway.global.ClassType.OFFLINE
+                         AND (s IS NULL OR s.startAt <= :now))
+                     OR (c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                         AND r.status = com.greenproject.classway.global.ReservationStatus.EXPIRED)
+                ))
+              )
+            ORDER BY r.reservedAt DESC, r.reservationId DESC
+            """,
+            countQuery = """
+            SELECT COUNT(r)
+            FROM Reservation r
+            JOIN r.clazz c
+            LEFT JOIN r.schedule s
+            WHERE r.user.id = :userId
+              AND r.status IN :targetStatuses
+              AND (
+                   :filter = 'ALL'
+                OR (:filter = 'UPCOMING' AND (
+                        (c.classType = com.greenproject.classway.global.ClassType.OFFLINE
+                         AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                         AND s IS NOT NULL AND s.startAt > :now)
+                     OR (c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                         AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                         AND r.firstWatchedAt IS NULL)
+                ))
+                OR (:filter = 'RUNNING' AND (
+                        c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                    AND r.status <> com.greenproject.classway.global.ReservationStatus.EXPIRED
+                    AND r.firstWatchedAt IS NOT NULL
+                ))
+                OR (:filter = 'COMPLETED' AND (
+                        (c.classType = com.greenproject.classway.global.ClassType.OFFLINE
+                         AND (s IS NULL OR s.startAt <= :now))
+                     OR (c.classType = com.greenproject.classway.global.ClassType.ONLINE
+                         AND r.status = com.greenproject.classway.global.ReservationStatus.EXPIRED)
+                ))
+              )
+            """)
+    Page<Reservation> findMyReservations(
+            @Param("userId") Integer userId,
+            @Param("targetStatuses") List<ReservationStatus> targetStatuses,
+            @Param("filter") String filter,
+            @Param("now") LocalDateTime now,
+            Pageable pageable
+    );
 }

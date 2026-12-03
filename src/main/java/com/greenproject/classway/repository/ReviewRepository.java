@@ -32,4 +32,8 @@ public interface ReviewRepository extends JpaRepository<Review, Integer> {
     List<Review> findMainReviews(@Param("rating") Byte rating,
                                  @Param("status") ClassStatus status,
                                  Pageable pageable);
+
+    // 예약 ID 목록 중 후기 레코드가 존재하는 ID 일괄 조회 (삭제된 후기도 재작성 불가하므로 isDeleted 무관)
+    @Query("SELECT rv.reservationId FROM Review rv WHERE rv.reservationId IN :reservationIds")
+    List<Integer> findExistingReservationIds(@Param("reservationIds") List<Integer> reservationIds);
 }

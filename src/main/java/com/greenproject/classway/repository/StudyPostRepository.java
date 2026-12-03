@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -44,4 +45,24 @@ public interface StudyPostRepository extends JpaRepository<StudyPost, Integer> {
     @Modifying
     @Query("DELETE FROM StudyPost p WHERE p.clazz.classId = :classId AND p.postId IN :postIds")
     void deleteClassPosts(@Param("classId") Integer classId, @Param("postIds") List<Integer> postIds);
+
+    interface NoticeCountProjection {
+        Integer getClassId();
+        Long getNoticeCount();
+    }
+
+    // 여러 클래스의 최근 공지 수 일괄 조회 (N+1 방지)
+    @Query("""
+            SELECT p.clazz.classId AS classId, COUNT(p) AS noticeCount
+            FROM StudyPost p
+            WHERE p.clazz.classId IN :classIds
+              AND p.type = :noticeType
+              AND p.createdAt >= :since
+            GROUP BY p.clazz.classId
+            """)
+    List<NoticeCountProjection> countRecentNoticesByClassIds(
+            @Param("classIds") List<Integer> classIds,
+            @Param("noticeType") StudyPostType noticeType,
+            @Param("since") LocalDateTime since
+    );
 }
