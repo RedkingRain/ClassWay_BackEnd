@@ -512,6 +512,10 @@ public class AuthService {
         User user = userRepository.findByEmail(passwordResetRequest.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("입력하신 정보와 일치하는 회원이 존재하지 않습니다."));
 
+        // 인증번호 발송 때만 소셜 계정을 막으면, 소셜 가입 때 받은 번호로 이 API를 바로 불러 비밀번호를 만들 수 있음
+        if (user.getProvider() != UserProvider.LOCAL) {
+            throw new ResourceConflictException("소셜 로그인 계정입니다.");
+        }
         if (user.getStatus() == UserState.DISABLED) {
             throw new UnauthenticatedException("탈퇴 처리 된 회원 입니다.");
         } else if (user.getStatus() == UserState.WITHDRAWN) {
