@@ -30,8 +30,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -118,16 +116,11 @@ public class AdminMemberService {
         member.setLockedUntil(null);
         refreshTokenRepository.deleteAll(refreshTokenRepository.findByUserId(userId));
         String email = member.getEmail();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    authService.sendTemporaryPasswordEmail(email, temporaryPassword);
-                } catch (MailException e) {
-                    throw new ResourceConflictException("비밀번호는 변경되었지만 이메일 발송에 실패했습니다. 다시 초기화해 주세요.");
-                }
-            }
-        });
+        try {
+            authService.sendTemporaryPasswordEmail(email, temporaryPassword);
+        } catch (MailException e) {
+            throw new ResourceConflictException("이메일 발송에 실패하여 비밀번호 초기화가 취소되었습니다. 다시 시도해 주세요.");
+        }
     }
 
     @Transactional
