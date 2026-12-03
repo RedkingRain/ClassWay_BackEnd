@@ -5,9 +5,12 @@ import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
+
 import java.time.LocalDateTime;
 
 @Entity
+@DynamicUpdate // 바뀐 칸만 UPDATE해서 알림 토글 동시 변경 시 서로 덮어쓰지 않게 함
 @Table(name = "users")
 @AllArgsConstructor
 @NoArgsConstructor

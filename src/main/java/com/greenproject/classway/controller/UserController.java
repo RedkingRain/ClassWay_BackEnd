@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import com.greenproject.classway.dto.AlarmSettingResponse;
+import com.greenproject.classway.dto.AlarmSettingUpdateRequest;
 
 /**
  * 마이페이지 API 요청을 받는 창구
@@ -56,4 +58,21 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    @Operation(summary = "알림 설정 조회 API",
+            description = "새 강의 컨텐츠, 문의 답변, 오프라인 수업 일정, 마케팅 알림 수신 여부를 반환")
+    @GetMapping("/getAlarmSet")
+    public ResponseEntity<ApiResponse<AlarmSettingResponse>> getAlarmSetting() {
+        AlarmSettingResponse result = userService.getAlarmSetting();
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "알림 설정 변경 API",
+            description = "토글 하나의 수신 여부를 바로 저장 (type: CLASS_CONTENT, QNA, OFFLINE_CLASS, MARKETING)")
+    @PatchMapping("/alarmSet")
+    public ResponseEntity<ApiResponse<Void>> updateAlarmSetting(
+            @Valid @RequestBody AlarmSettingUpdateRequest request
+    ) {
+        userService.updateAlarmSetting(request);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 }

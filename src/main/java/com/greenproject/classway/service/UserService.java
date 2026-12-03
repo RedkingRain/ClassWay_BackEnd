@@ -10,6 +10,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.greenproject.classway.dto.AlarmSettingResponse;
+import com.greenproject.classway.dto.AlarmSettingUpdateRequest;
+import com.greenproject.classway.exceptions.InvalidStateException;
 
 /**
  * 마이페이지 기능의 실제 처리(비즈니스 로직)를 담당하는 클래스
@@ -79,6 +82,41 @@ public class UserService {
         user.setPhone(request.getPhone().replace("-",""));
 
         // 4. users 테이블에 저장 (팀 규칙: save 명시적)
+        userRepository.save(user);
+    }
+
+    // 알림 설정 조회, 변경
+    @Transactional(readOnly = true)
+    public AlarmSettingResponse getAlarmSetting() {
+        User user = findLoginUser();
+
+        return new AlarmSettingResponse(
+                user.getClassContentAlarm(),
+                user.getQnaAlarm(),
+                user.getOfflineClassAlarm(),
+                user.getMarketingAgree());
+    }
+
+    @Transactional
+    public void updateAlarmSetting(AlarmSettingUpdateRequest request) {
+        User user = findLoginUser();
+        String type = request.getType();
+        Boolean enabled = request.getEnabled();
+
+        // 요청 값을 칸 이름으로 바로 쓰지 않고 정해둔 4개만 허용
+        if (type.equals("CLASS_CONTENT")) {
+            user.setClassContentAlarm(enabled);
+        } else if (type.equals("QNA")) {
+            user.setQnaAlarm(enabled);
+        } else if (type.equals("OFFLINE_CLASS")) {
+            user.setOfflineClassAlarm(enabled);
+        } else if (type.equals("MARKETING")) {
+            user.setMarketingAgree(enabled);
+        } else {
+            throw new InvalidStateException("지원하지 않는 알림 종류입니다.");
+        }
+
+        // 팀 규칙: save 명시적 (같은 값이면 @DynamicUpdate라 UPDATE가 생략될 수 있음)
         userRepository.save(user);
     }
 
