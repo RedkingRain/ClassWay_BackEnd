@@ -13,4 +13,5 @@ public class SocialFlowResponse {
     private Boolean emailVerified;  // true면 이메일 칸을 잠그고 인증번호 단계를 건너뜀
     private String name;            // 미리 채울 이름
     private String nickname;        // 미리 채울 닉네임
+    private String phone;           // 미리 채울 전화번호 (지금은 네이버만)
 }

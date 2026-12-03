@@ -190,6 +190,7 @@ public class SocialAuthService {
             done.put("emailVerified", socialUser.isEmailVerified());
             done.put("name", socialUser.getName());
             done.put("nickname", socialUser.getNickname());
+            done.put("phone", socialUser.getPhone());
             return new CallbackResult("/auth/social/result", tokenProvider.generateSocialFlowToken(done));
         } catch (Exception e) {
             // 소셜 서버 오류, 응답 형식 오류를 모두 같은 실패 화면으로 보냄 (원인은 서버 로그로 확인)
@@ -236,7 +237,8 @@ public class SocialAuthService {
                 textOrNull(account, "email"),
                 emailVerified,
                 textOrNull(account, "name"),
-                textOrNull(account.path("profile"), "nickname"));
+                textOrNull(account.path("profile"), "nickname"),
+                null);
     }
 
     private SocialUser fetchNaver(String code, String codeVerifier) throws JsonProcessingException {
@@ -263,12 +265,14 @@ public class SocialAuthService {
 
         // 가입 편의를 위해 인증 여부 값이 없는 네이버 이메일을 그대로 씀, 남의 이메일이 적힌 네이버 계정이면 그 주소를 먼저 차지할 수 있음(감수)
         String email = textOrNull(response, "email");
+        // 별명, 휴대전화번호는 폼에 미리 채우기만 함, 형식과 중복은 가입 때 다시 검사
         return new SocialUser(
                 response.path("id").asText(""),
                 email,
                 email != null,
                 textOrNull(response, "name"),
-                null);
+                textOrNull(response, "nickname"),
+                textOrNull(response, "mobile"));
     }
 
     private SocialUser fetchGoogle(String code, String nonce) throws JsonProcessingException {
@@ -313,6 +317,7 @@ public class SocialAuthService {
                 email,
                 emailVerified,
                 textOrNull(payload, "name"),
+                null,
                 null);
     }
 
@@ -408,6 +413,7 @@ public class SocialAuthService {
                 .emailVerified(verifiedEmail != null)
                 .name(claims.get("name", String.class))
                 .nickname(claims.get("nickname", String.class))
+                .phone(claims.get("phone", String.class))
                 .build();
     }
 
@@ -539,6 +545,7 @@ public class SocialAuthService {
         private final boolean emailVerified;
         private final String name;
         private final String nickname;
+        private final String phone;
     }
 
     @Getter
