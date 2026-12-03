@@ -1,25 +1,42 @@
 package com.greenproject.classway.service;
 
+import com.greenproject.classway.dto.AdminInquiryAnswerRequest;
+import com.greenproject.classway.dto.AdminInquiryAnswerResponse;
+import com.greenproject.classway.dto.AdminInquiryListResponse;
+import com.greenproject.classway.dto.AdminInquiryPageResponse;
 import com.greenproject.classway.dto.AdminTutorCountResponse;
 import com.greenproject.classway.dto.AdminTutorDetailResponse;
 import com.greenproject.classway.dto.AdminTutorListResponse;
 import com.greenproject.classway.dto.TutorFileDownload;
 import com.greenproject.classway.dto.TutorFileResponse;
 import com.greenproject.classway.dto.TutorRejectRequest;
+import com.greenproject.classway.entity.Inquiry;
+import com.greenproject.classway.entity.InquiryFile;
 import com.greenproject.classway.entity.Tutor;
 import com.greenproject.classway.entity.TutorsCareerFile;
 import com.greenproject.classway.entity.User;
+import com.greenproject.classway.event.InquiryAnsweredEvent;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
+import com.greenproject.classway.exceptions.InvalidStateException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.global.AlarmType;
+import com.greenproject.classway.global.FileStatus;
+import com.greenproject.classway.global.InquiryStatus;
 import com.greenproject.classway.global.TutorApprovalStatus;
 import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.global.UserState;
+import com.greenproject.classway.repository.InquiryFileRepository;
+import com.greenproject.classway.repository.InquiryRepository;
 import com.greenproject.classway.repository.TutorRepository;
 import com.greenproject.classway.repository.TutorsCareerFileRepository;
 import com.greenproject.classway.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.FileSystemResource;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,7 +47,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * 관리자 페이지 기능의 실제 처리(비즈니스 로직)를 담당하는 클래스
@@ -39,22 +59,33 @@ import java.util.List;
  */
 @Service
 public class AdminService {
+    private static final int MAX_INQUIRY_PAGE_SIZE = 50;
+
     private final UserRepository userRepository;    // 로그인한 사용자가 관리자인지 확인용
     private final TutorRepository tutorRepository;  // 강사 신청서 조회·수정용
     private final TutorsCareerFileRepository tutorsCareerFileRepository; // 제출 자료 파일 조회용
+    private final InquiryRepository inquiryRepository;
+    private final InquiryFileRepository inquiryFileRepository;
     private final AlarmService alarmService;        // 승인·반려 결과를 신청자에게 알림
+    private final ApplicationEventPublisher eventPublisher;
     private final Path uploadRoot;                  // 업로드 폴더 (제출 자료 보기 때 이 폴더 밖 파일은 막음)
 
     // @Value는 Lombok 생성자로 넘길 수 없어서 생성자를 직접 작성
     public AdminService(UserRepository userRepository,
                         TutorRepository tutorRepository,
                         TutorsCareerFileRepository tutorsCareerFileRepository,
+                        InquiryRepository inquiryRepository,
+                        InquiryFileRepository inquiryFileRepository,
                         AlarmService alarmService,
+                        ApplicationEventPublisher eventPublisher,
                         @Value("${spring.file.storage}") String uploadDir) {
         this.userRepository = userRepository;
         this.tutorRepository = tutorRepository;
         this.tutorsCareerFileRepository = tutorsCareerFileRepository;
+        this.inquiryRepository = inquiryRepository;
+        this.inquiryFileRepository = inquiryFileRepository;
         this.alarmService = alarmService;
+        this.eventPublisher = eventPublisher;
         // 파일 저장(LocalFileStorageServiceImpl)과 같은 설정값 → 절대 경로로 바꿔 둠
         // - 실제 경로(toRealPath) 변환은 파일 보기 때 함 (서버 시작 시 폴더가 아직 없으면 여기서 예외가 나 서버가 안 뜰 수 있어서)
         this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
@@ -287,6 +318,194 @@ public class AdminService {
         // TODO: 알림 클릭 시 이동할 주소(linkUrl)는 프론트와 협의 후 지정
         alarmService.send(applicant, AlarmType.CONFIRM,
                 "강사 신청이 반려되었습니다. 사유: " + request.getRejectReason(), null);
+    }
+
+    //====================================
+    // 고객 문의 목록 조회 (관리자)
+    //====================================
+    @Transactional(readOnly = true)
+    public AdminInquiryPageResponse getInquiries(String statusParam, Pageable pageable) {
+        // 1. 관리자인지 확인 (아니면 403)
+        findLoginAdmin();
+
+        // 2. 상태별 건수 조회 (is_deleted = false 기준 전체/답변 대기/답변 완료)
+        long waitingCount = 0;
+        long answeredCount = 0;
+        for (Object[] row : inquiryRepository.countGroupByStatus()) {
+            InquiryStatus status = (InquiryStatus) row[0];
+            long count = (Long) row[1];
+            switch (status) {
+                case WAITING -> waitingCount = count;
+                case ANSWERED -> answeredCount = count;
+            }
+        }
+        long totalCount = waitingCount + answeredCount;
+
+        // 3. 상태 필터(ALL/WAITING/ANSWERED) 및 페이징 값 검증·정제
+        InquiryStatus filterStatus = parseInquiryStatusFilter(statusParam);
+        Pageable safePageable = sanitizeInquiryPageable(pageable);
+
+        // 4. 삭제되지 않은 문의를 WAITING 우선·최신순으로 페이징 조회 (작성자 User 함께 조회)
+        Page<Inquiry> inquiryPage = inquiryRepository.findAdminInquiries(filterStatus, safePageable);
+        List<Inquiry> inquiries = inquiryPage.getContent();
+        if (inquiries.isEmpty()) {
+            return new AdminInquiryPageResponse(totalCount, waitingCount, answeredCount, inquiryPage.map(i -> null));
+        }
+
+        // 5. 조회된 문의 ID 목록으로 ACTIVE 첨부 파일만 일괄 조회 (N+1 및 페이징 왜곡 방지)
+        List<Integer> inquiryIds = inquiries.stream()
+                .map(Inquiry::getInquiryId)
+                .toList();
+        List<InquiryFile> activeFiles = inquiryFileRepository
+                .findByInquiry_InquiryIdInAndStatusOrderByFileIdAsc(inquiryIds, FileStatus.ACTIVE);
+
+        // 6. 문의 번호별로 첨부 파일 목록 그룹핑 (브라우저 접근 가능한 파일 조회 API 경로로 변환)
+        Map<Integer, List<AdminInquiryListResponse.InquiryFileItem>> filesByInquiryId = new HashMap<>();
+        for (InquiryFile file : activeFiles) {
+            Integer id = file.getInquiry().getInquiryId();
+            filesByInquiryId.computeIfAbsent(id, k -> new ArrayList<>())
+                    .add(new AdminInquiryListResponse.InquiryFileItem(
+                            file.getFileId(),
+                            file.getFileName(),
+                            "/inquiries/" + id + "/files/" + file.getFileId()
+                    ));
+        }
+
+        // 7. Page 메타데이터를 유지한 채 응답 DTO로 변환하고 상태별 건수와 함께 반환
+        Page<AdminInquiryListResponse> resultPage = inquiryPage.map(inquiry -> new AdminInquiryListResponse(
+                inquiry.getInquiryId(),
+                inquiry.getStatus().name(),
+                inquiry.getCategory().name(),
+                inquiry.getUser().getNickname(),
+                inquiry.getCreatedAt(),
+                inquiry.getTitle(),
+                inquiry.getContent(),
+                inquiry.getAnswer(),
+                filesByInquiryId.getOrDefault(inquiry.getInquiryId(), List.of())
+        ));
+
+        return new AdminInquiryPageResponse(totalCount, waitingCount, answeredCount, resultPage);
+    }
+
+    //====================================
+    // 고객 문의 답변 등록 (관리자)
+    //====================================
+    @Transactional
+    public AdminInquiryAnswerResponse insertInquiryAnswer(Integer inquiryId, AdminInquiryAnswerRequest request) {
+        // 1. 관리자인지 확인 (아니면 403) -> answered_by 기록용
+        User admin = findLoginAdmin();
+
+        // 2. 문의 존재(404), 삭제 여부(409), 작성자 탈퇴 여부(409) 확인
+        Inquiry inquiry = findAnswerableInquiry(inquiryId);
+
+        // 3. 이미 답변이 등록된 문의는 등록 API로 덮어쓸 수 없음 (409)
+        if (inquiry.getStatus() != InquiryStatus.WAITING || inquiry.getAnswer() != null) {
+            throw new ResourceConflictException("이미 답변이 등록된 문의입니다.");
+        }
+
+        // 4. WAITING & 미삭제 조건으로 원자적 UPDATE (동시 삭제/중복 답변 방어)
+        String trimmedAnswer = request.getAnswer().trim();
+        int updated = inquiryRepository.insertAnswerIfWaiting(
+                inquiryId, trimmedAnswer, admin, LocalDateTime.now());
+        if (updated == 0) {
+            throw new ResourceConflictException("이미 처리되었거나 삭제된 문의입니다.");
+        }
+
+        // 5. 저장된 최신 문의 정보 재조회 (응답 반환용)
+        Inquiry saved = inquiryRepository.findById(inquiryId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 문의입니다."));
+
+        // 6. 작성자가 Q&A 알림 수신 동의 상태이면 DB Commit 후 알림 등록되도록 이벤트 발행
+        if (Boolean.TRUE.equals(inquiry.getUser().getQnaAlarm())) {
+            eventPublisher.publishEvent(new InquiryAnsweredEvent(inquiry.getUser().getId(), false));
+        }
+
+        // 7. 저장된 답변 결과 반환
+        return new AdminInquiryAnswerResponse(
+                saved.getInquiryId(),
+                saved.getStatus().name(),
+                saved.getAnswer()
+        );
+    }
+
+    //====================================
+    // 고객 문의 답변 수정 (관리자)
+    //====================================
+    @Transactional
+    public AdminInquiryAnswerResponse updateInquiryAnswer(Integer inquiryId, AdminInquiryAnswerRequest request) {
+        // 1. 관리자인지 확인 (아니면 403) -> answered_by 갱신용
+        User admin = findLoginAdmin();
+
+        // 2. 문의 존재(404), 삭제 여부(409), 작성자 탈퇴 여부(409) 확인
+        Inquiry inquiry = findAnswerableInquiry(inquiryId);
+
+        // 3. 아직 답변이 등록되지 않은 WAITING 문의는 수정 불가 (400)
+        if (inquiry.getStatus() != InquiryStatus.ANSWERED) {
+            throw new InvalidStateException("아직 답변이 등록되지 않은 문의입니다.");
+        }
+
+        // 4. ANSWERED & 미삭제 조건으로 원자적 UPDATE (answered_by, answer, answered_at 갱신)
+        String trimmedAnswer = request.getAnswer().trim();
+        int updated = inquiryRepository.updateAnswerIfAnswered(
+                inquiryId, trimmedAnswer, admin, LocalDateTime.now());
+        if (updated == 0) {
+            throw new ResourceConflictException("답변을 수정할 수 없는 상태입니다.");
+        }
+
+        // 5. 수정된 최신 문의 정보 재조회 (응답 반환용)
+        Inquiry saved = inquiryRepository.findById(inquiryId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 문의입니다."));
+
+        // 6. 작성자가 Q&A 알림 수신 동의 상태이면 DB Commit 후 알림 등록되도록 이벤트 발행
+        if (Boolean.TRUE.equals(inquiry.getUser().getQnaAlarm())) {
+            eventPublisher.publishEvent(new InquiryAnsweredEvent(inquiry.getUser().getId(), true));
+        }
+
+        // 7. 수정된 답변 결과 반환
+        return new AdminInquiryAnswerResponse(
+                saved.getInquiryId(),
+                saved.getStatus().name(),
+                saved.getAnswer()
+        );
+    }
+
+    private Inquiry findAnswerableInquiry(Integer inquiryId) {
+        // 1. 작성자(User)와 함께 문의 단건 조회 (없으면 404)
+        Inquiry inquiry = inquiryRepository.findByIdWithUser(inquiryId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 문의입니다."));
+
+        // 2. 이미 삭제된 문의 차단 (409)
+        if (Boolean.TRUE.equals(inquiry.getIsDeleted())) {
+            throw new ResourceConflictException("이미 삭제된 문의입니다.");
+        }
+
+        // 3. 탈퇴한 회원의 문의 차단 (409)
+        User author = inquiry.getUser();
+        if (author.getStatus() == UserState.WITHDRAWN || author.getWithdrawnAt() != null) {
+            throw new ResourceConflictException("탈퇴한 회원의 문의에는 답변을 등록하거나 수정할 수 없습니다.");
+        }
+
+        return inquiry;
+    }
+
+    private InquiryStatus parseInquiryStatusFilter(String statusParam) {
+        // ALL 또는 미입력 시 전체 조회(null)
+        if (statusParam == null || statusParam.isBlank() || "ALL".equalsIgnoreCase(statusParam.trim())) {
+            return null;
+        }
+        // WAITING, ANSWERED 외의 값이 들어오면 400 예외
+        try {
+            return InquiryStatus.valueOf(statusParam.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new InvalidStateException("올바르지 않은 문의 상태 필터입니다. (ALL, WAITING, ANSWERED)");
+        }
+    }
+
+    private Pageable sanitizeInquiryPageable(Pageable pageable) {
+        // 음수 페이지 및 과도한 size 요청 방어
+        int safePage = Math.max(pageable.getPageNumber(), 0);
+        int safeSize = Math.min(Math.max(pageable.getPageSize(), 1), MAX_INQUIRY_PAGE_SIZE);
+        return PageRequest.of(safePage, safeSize);
     }
 
     //====================================

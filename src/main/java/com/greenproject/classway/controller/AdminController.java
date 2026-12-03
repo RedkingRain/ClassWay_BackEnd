@@ -1,11 +1,17 @@
 package com.greenproject.classway.controller;
 
+import com.greenproject.classway.dto.AdminInquiryAnswerRequest;
+import com.greenproject.classway.dto.AdminInquiryAnswerResponse;
+import com.greenproject.classway.dto.AdminInquiryPageResponse;
 import com.greenproject.classway.dto.AdminTutorCountResponse;
 import com.greenproject.classway.dto.AdminTutorDetailResponse;
 import com.greenproject.classway.dto.AdminTutorListResponse;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.TutorFileDownload;
 import com.greenproject.classway.dto.TutorRejectRequest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -134,5 +140,56 @@ public class AdminController {
 
         // 2. 성공 응답
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    //======================================
+    // 고객 문의 목록 조회 (관리자)
+    //======================================
+    @Operation(summary = "관리자 고객 문의 목록 조회 API",
+            description = "상태(ALL/WAITING/ANSWERED)별 고객 문의 목록을 WAITING 우선·최신순으로 페이징 조회 (기본 5건) 및 전체/대기/완료 건수 반환. 관리자만 가능")
+    @GetMapping("/inquiries")
+    public ResponseEntity<ApiResponse<AdminInquiryPageResponse>> getInquiries(
+            @RequestParam(defaultValue = "ALL") String status,
+            @PageableDefault(size = 5) Pageable pageable
+    ) {
+        // 1. Service에 상태 필터·페이징 기반 문의 목록 및 상태별 건수 조회 요청
+        AdminInquiryPageResponse result = adminService.getInquiries(status, pageable);
+
+        // 2. 성공 시 200 OK + 건수 및 페이징 결과 반환
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    //======================================
+    // 고객 문의 답변 등록 (관리자)
+    //======================================
+    @Operation(summary = "관리자 고객 문의 답변 등록 API",
+            description = "답변 대기 중인 문의에 답변을 등록하고, DB 커밋 후 작성자(qnaAlarm=true)에게 알림 발송. 관리자만 가능")
+    @PostMapping("/inquiries/{inquiryId}/answer")
+    public ResponseEntity<ApiResponse<AdminInquiryAnswerResponse>> insertInquiryAnswer(
+            @PathVariable Integer inquiryId,
+            @Valid @RequestBody AdminInquiryAnswerRequest request
+    ) {
+        // 1. Service에 답변 등록 요청 (권한·삭제·탈퇴·상태 검증 및 알림 이벤트 발행 포함)
+        AdminInquiryAnswerResponse result = adminService.insertInquiryAnswer(inquiryId, request);
+
+        // 2. 성공 시 200 OK + 등록된 답변 정보 반환
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    //======================================
+    // 고객 문의 답변 수정 (관리자)
+    //======================================
+    @Operation(summary = "관리자 고객 문의 답변 수정 API",
+            description = "답변 완료된 문의의 답변을 수정하고, DB 커밋 후 작성자(qnaAlarm=true)에게 알림 발송. 관리자만 가능")
+    @PatchMapping("/inquiries/{inquiryId}/answer")
+    public ResponseEntity<ApiResponse<AdminInquiryAnswerResponse>> updateInquiryAnswer(
+            @PathVariable Integer inquiryId,
+            @Valid @RequestBody AdminInquiryAnswerRequest request
+    ) {
+        // 1. Service에 답변 수정 요청 (권한·삭제·탈퇴·상태 검증 및 알림 이벤트 발행 포함)
+        AdminInquiryAnswerResponse result = adminService.updateInquiryAnswer(inquiryId, request);
+
+        // 2. 성공 시 200 OK + 수정된 답변 정보 반환
+        return ResponseEntity.ok(ApiResponse.ok(result));
     }
 }
