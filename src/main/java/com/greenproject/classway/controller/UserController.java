@@ -3,11 +3,16 @@ package com.greenproject.classway.controller;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
+import com.greenproject.classway.dto.MyReservationResponse;
+import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import com.greenproject.classway.dto.AlarmSettingResponse;
@@ -24,6 +29,7 @@ import com.greenproject.classway.dto.AlarmSettingUpdateRequest;
 public class UserController {
 
     private final UserService userService;   // 실제 처리는 Service에게 맡김
+    private final ReservationService reservationService;
 
     // ==================================================
     // 회원 정보 조회 (MY-001)
@@ -58,6 +64,24 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    // ==================================================
+    // 예약·수강 내역 조회 (MY-002)
+    // ==================================================
+    @Operation(summary = "예약·수강 내역 목록 조회 API",
+            description = "마이페이지 예약·수강 내역 화면에서 상태 필터(ALL, UPCOMING, RUNNING, COMPLETED)별로 4건씩 페이징 조회합니다.")
+    @GetMapping("/reservations")
+    public ResponseEntity<ApiResponse<Page<MyReservationResponse>>> getMyReservations(
+            @RequestParam(required = false, defaultValue = "ALL") String status,
+            @PageableDefault(size = 4) Pageable pageable
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                reservationService.getMyReservations(status, pageable)
+        ));
+    }
+
+    // ==================================================
+    // 알림 설정 조회, 변경 (MY-004)
+    // ==================================================
     @Operation(summary = "알림 설정 조회 API",
             description = "새 강의 컨텐츠, 문의 답변, 오프라인 수업 일정, 마케팅 알림 수신 여부를 반환")
     @GetMapping("/getAlarmSet")
