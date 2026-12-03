@@ -3,6 +3,7 @@ package com.greenproject.classway.service;
 import com.greenproject.classway.entity.User;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.ResourceConflictException;
+import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
@@ -74,6 +75,17 @@ class AdminMemberServiceTest {
         User member = user(2, UserRole.STUDENT, UserState.ACTIVE);
         when(members.findByIdForUpdate(2)).thenReturn(Optional.of(member));
         when(members.countReservationsByStatus(2, ReservationStatus.RESERVED)).thenReturn(1L);
+
+        assertThrows(ResourceConflictException.class, () -> service.deleteMember(2));
+        assertEquals(UserState.ACTIVE, member.getStatus());
+        assertNull(member.getWithdrawnAt());
+    }
+
+    @Test
+    void 공개_중인_클래스가_있는_강사는_계정을_삭제하지_않는다() {
+        User member = user(2, UserRole.TUTOR, UserState.ACTIVE);
+        when(members.findByIdForUpdate(2)).thenReturn(Optional.of(member));
+        when(members.countTutorClassesByStatus(2, ClassStatus.PUBLISHED)).thenReturn(1L);
 
         assertThrows(ResourceConflictException.class, () -> service.deleteMember(2));
         assertEquals(UserState.ACTIVE, member.getStatus());

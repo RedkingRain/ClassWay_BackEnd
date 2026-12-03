@@ -1,6 +1,7 @@
 package com.greenproject.classway.repository;
 
 import com.greenproject.classway.entity.User;
+import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.global.ReservationStatus;
@@ -50,4 +51,7 @@ public interface AdminMemberRepository extends JpaRepository<User, Integer> {
 
     @Query("SELECT COUNT(c) FROM ClassEntity c WHERE c.tutor.user.id = :userId")
     long countTutorClasses(@Param("userId") Integer userId);
+
+    @Query("SELECT COUNT(c) FROM ClassEntity c WHERE c.tutor.user.id = :userId AND c.status = :status")
+    long countTutorClassesByStatus(@Param("userId") Integer userId, @Param("status") ClassStatus status);
 }

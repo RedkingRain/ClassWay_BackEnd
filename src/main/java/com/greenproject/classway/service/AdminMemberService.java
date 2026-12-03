@@ -10,6 +10,7 @@ import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.exceptions.UnauthenticatedException;
 import com.greenproject.classway.global.OrderStatus;
+import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.TutorApprovalStatus;
 import com.greenproject.classway.global.UserProvider;
@@ -121,6 +122,10 @@ public class AdminMemberService {
         User admin = requireAdmin();
         User member = findMemberForUpdate(userId);
         requireEditable(member, admin);
+        if (member.getRole() == UserRole.TUTOR
+                && memberRepository.countTutorClassesByStatus(userId, ClassStatus.PUBLISHED) > 0) {
+            throw new ResourceConflictException("공개 중인 클래스가 있는 강사의 계정은 삭제할 수 없습니다. 클래스 운영을 먼저 정리해 주세요.");
+        }
         if (memberRepository.countReservationsByStatus(userId, ReservationStatus.RESERVED) > 0) {
             throw new ResourceConflictException("진행 중인 예약이 있어 계정을 삭제할 수 없습니다. 예약을 먼저 처리해 주세요.");
         }
