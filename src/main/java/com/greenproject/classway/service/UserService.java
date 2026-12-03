@@ -116,7 +116,6 @@ public class UserService {
             throw new InvalidStateException("지원하지 않는 알림 종류입니다.");
         }
 
-        // 팀 규칙: save 명시적 (같은 값이면 @DynamicUpdate라 UPDATE가 생략될 수 있음)
         userRepository.save(user);
     }
 
