@@ -10,6 +10,7 @@ import com.greenproject.classway.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -76,6 +77,20 @@ public class AlarmService {
         alarm.setLinkUrl(linkUrl);
         alarm.setIsRead(false);
         alarmRepository.save(alarm);
+    }
+
+    /**
+     * 공통 알림 등록 메서드 (독립 트랜잭션으로 alarms 테이블에 INSERT)
+     * - 다른 서비스에서도 호출만 하면 alarms 테이블에 즉시 등록됨
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void createAlarm(Integer receiverId, AlarmType type, String title, String linkUrl) {
+        // 1. 수신자 회원 조회 (없으면 404)
+        User receiver = userRepository.findById(receiverId)
+                .orElseThrow(() -> new ResourceNotFoundException("해당 사용자를 찾을 수 없습니다."));
+
+        // 2. 기존 공통 저장 로직(제목 100자 제한, 미읽음 처리, save) 재사용
+        send(receiver, type, title, linkUrl);
     }
 
     private static final int TITLE_MAX_LENGTH = 100; // alarms.title VARCHAR(100)
