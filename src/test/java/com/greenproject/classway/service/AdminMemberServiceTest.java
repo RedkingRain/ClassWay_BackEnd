@@ -1,7 +1,6 @@
 package com.greenproject.classway.service;
 
 import com.greenproject.classway.entity.User;
-import com.greenproject.classway.dto.EmailCheckRequest;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.global.ReservationStatus;
@@ -17,15 +16,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.eq;
 
 class AdminMemberServiceTest {
     private final AdminMemberRepository members = mock(AdminMemberRepository.class);
@@ -33,8 +39,9 @@ class AdminMemberServiceTest {
     private final TutorRepository tutors = mock(TutorRepository.class);
     private final RefreshTokenRepository refreshTokens = mock(RefreshTokenRepository.class);
     private final AuthService authService = mock(AuthService.class);
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final AdminMemberService service =
-            new AdminMemberService(members, users, tutors, refreshTokens, authService);
+            new AdminMemberService(members, users, tutors, refreshTokens, authService, passwordEncoder);
 
     @BeforeEach
     void loginAsAdmin() {
@@ -58,6 +65,7 @@ class AdminMemberServiceTest {
         service.deleteMember(2);
 
         assertEquals(UserState.DISABLED, member.getStatus());
+        assertNotNull(member.getWithdrawnAt());
         verify(refreshTokens).deleteAll(List.of());
     }
 
@@ -69,6 +77,7 @@ class AdminMemberServiceTest {
 
         assertThrows(ResourceConflictException.class, () -> service.deleteMember(2));
         assertEquals(UserState.ACTIVE, member.getStatus());
+        assertNull(member.getWithdrawnAt());
     }
 
     @Test
@@ -90,16 +99,23 @@ class AdminMemberServiceTest {
     }
 
     @Test
-    void 다른_관리자에게_비밀번호_재설정_인증번호를_보낼_수_있다() {
+    void 다른_관리자에게_임시_비밀번호를_발급하고_저장한다() {
         User otherAdmin = user(3, UserRole.ADMIN, UserState.ACTIVE);
         otherAdmin.setEmail("other@classway.test");
-        when(members.findById(3)).thenReturn(Optional.of(otherAdmin));
+        otherAdmin.setLoginFailCount(5);
+        otherAdmin.setLockedUntil(LocalDateTime.now().plusHours(1));
+        when(members.findByIdForUpdate(3)).thenReturn(Optional.of(otherAdmin));
+        when(refreshTokens.findByUserId(3)).thenReturn(List.of());
 
         service.requestPasswordReset(3);
 
-        ArgumentCaptor<EmailCheckRequest> request = ArgumentCaptor.forClass(EmailCheckRequest.class);
-        verify(authService).socialCheckEmailSend(request.capture());
-        assertEquals("other@classway.test", request.getValue().getEmail());
+        ArgumentCaptor<String> password = ArgumentCaptor.forClass(String.class);
+        verify(authService).sendTemporaryPasswordEmail(eq("other@classway.test"), password.capture());
+        assertEquals(16, password.getValue().length());
+        assertTrue(passwordEncoder.matches(password.getValue(), otherAdmin.getPassword()));
+        assertEquals(0, otherAdmin.getLoginFailCount());
+        assertNull(otherAdmin.getLockedUntil());
+        verify(refreshTokens).deleteAll(List.of());
     }
 
     @Test

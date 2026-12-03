@@ -3,7 +3,6 @@ package com.greenproject.classway.service;
 import com.greenproject.classway.dto.AdminMemberDetailResponse;
 import com.greenproject.classway.dto.AdminMemberListResponse;
 import com.greenproject.classway.dto.AdminMemberResponse;
-import com.greenproject.classway.dto.EmailCheckRequest;
 import com.greenproject.classway.entity.User;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.InvalidStateException;
@@ -26,19 +25,26 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
 public class AdminMemberService {
+    private static final SecureRandom PASSWORD_RANDOM = new SecureRandom();
+
     private final AdminMemberRepository memberRepository;
     private final UserRepository userRepository;
     private final TutorRepository tutorRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AuthService authService;
+    private final PasswordEncoder passwordEncoder;
 
     @Transactional(readOnly = true)
     public AdminMemberListResponse getMembers(String keyword, UserRole role, UserState status, int page, int size) {
@@ -91,15 +97,23 @@ public class AdminMemberService {
         return new AdminMemberResponse(member);
     }
 
-    // 기존 이메일 인증 방식으로 재설정 코드를 발송한다. 비밀번호 자체는 관리자에게 노출하지 않는다.
+    @Transactional
     public void requestPasswordReset(Integer userId) {
         User admin = requireAdmin();
-        User member = findMember(userId);
+        User member = findMemberForUpdate(userId);
         requireEditable(member, admin);
         if (member.getProvider() != UserProvider.LOCAL) {
             throw new ResourceConflictException("소셜 로그인 계정은 비밀번호를 초기화할 수 없습니다.");
         }
-        authService.socialCheckEmailSend(new EmailCheckRequest(member.getEmail()));
+
+        byte[] randomBytes = new byte[12];
+        PASSWORD_RANDOM.nextBytes(randomBytes);
+        String temporaryPassword = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+        member.setPassword(passwordEncoder.encode(temporaryPassword));
+        member.setLoginFailCount(0);
+        member.setLockedUntil(null);
+        authService.sendTemporaryPasswordEmail(member.getEmail(), temporaryPassword);
+        refreshTokenRepository.deleteAll(refreshTokenRepository.findByUserId(userId));
     }
 
     @Transactional
@@ -114,6 +128,7 @@ public class AdminMemberService {
             throw new ResourceConflictException("결제 대기 중인 주문이 있어 계정을 삭제할 수 없습니다.");
         }
         member.setStatus(UserState.DISABLED);
+        member.setWithdrawnAt(LocalDateTime.now());
         refreshTokenRepository.deleteAll(refreshTokenRepository.findByUserId(userId));
     }
 

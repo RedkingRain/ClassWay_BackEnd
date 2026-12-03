@@ -54,7 +54,7 @@ public class AdminMemberController {
         return ResponseEntity.ok(ApiResponse.ok(adminMemberService.changeRole(userId, request.getRole())));
     }
 
-    @Operation(summary = "회원 비밀번호 재설정 인증번호 발송", description = "계정 소유자의 이메일로 인증번호를 발송합니다")
+    @Operation(summary = "회원 비밀번호 초기화", description = "임시 비밀번호를 발급해 저장하고 계정 소유자의 이메일로 발송합니다")
     @PostMapping("/{userId}/password-reset")
     public ResponseEntity<ApiResponse<Void>> requestPasswordReset(@PathVariable Integer userId) {
         adminMemberService.requestPasswordReset(userId);
