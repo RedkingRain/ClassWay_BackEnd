@@ -9,8 +9,8 @@ import com.greenproject.classway.exceptions.InvalidStateException;
 import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.exceptions.UnauthenticatedException;
-import com.greenproject.classway.global.OrderStatus;
 import com.greenproject.classway.global.ClassStatus;
+import com.greenproject.classway.global.OrderStatus;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.TutorApprovalStatus;
 import com.greenproject.classway.global.UserProvider;
@@ -24,11 +24,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.mail.MailException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -113,8 +116,18 @@ public class AdminMemberService {
         member.setPassword(passwordEncoder.encode(temporaryPassword));
         member.setLoginFailCount(0);
         member.setLockedUntil(null);
-        authService.sendTemporaryPasswordEmail(member.getEmail(), temporaryPassword);
         refreshTokenRepository.deleteAll(refreshTokenRepository.findByUserId(userId));
+        String email = member.getEmail();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    authService.sendTemporaryPasswordEmail(email, temporaryPassword);
+                } catch (MailException e) {
+                    throw new ResourceConflictException("비밀번호는 변경되었지만 이메일 발송에 실패했습니다. 다시 초기화해 주세요.");
+                }
+            }
+        });
     }
 
     @Transactional
@@ -152,7 +165,7 @@ public class AdminMemberService {
             throw new AuthorizationFailureException("본인 계정은 이 화면에서 변경할 수 없습니다.");
         }
         if (member.getStatus() != UserState.ACTIVE) {
-            throw new ResourceConflictException("삭제되거나 탈퇴한 회원은 변경할 수 없습니다.");
+            throw new ResourceConflictException("삭제되거나 휴면 상태인 회원은 변경할 수 없습니다.");
         }
     }
 
