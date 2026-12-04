@@ -56,4 +56,25 @@ public interface OrderRepository extends JpaRepository<Order, Integer> {
     // 외부 HTTP 호출 전 트랜잭션 밖에서 소유자 이메일을 검증하기 위한 Fetch Join 조회
     @Query("SELECT o FROM Order o JOIN FETCH o.user WHERE o.orderNo = :orderNo")
     Optional<Order> findByOrderNoWithUser(@Param("orderNo") String orderNo);
+
+    // 관리자 결제·환불 목록 조회 (전체 상태 포함, status/keyword 필터, 최신 주문일시 내림차순)
+    @Query(
+        value = """
+                SELECT o FROM Order o
+                JOIN FETCH o.user u
+                WHERE (:status IS NULL OR o.status = :status)
+                  AND (:keyword IS NULL OR o.orderNo LIKE CONCAT('%', :keyword, '%'))
+                ORDER BY o.orderedAt DESC
+                """,
+        countQuery = """
+                SELECT COUNT(o) FROM Order o
+                WHERE (:status IS NULL OR o.status = :status)
+                  AND (:keyword IS NULL OR o.orderNo LIKE CONCAT('%', :keyword, '%'))
+                """
+    )
+    Page<Order> findAdminOrders(
+            @Param("status") OrderStatus status,
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
 }
