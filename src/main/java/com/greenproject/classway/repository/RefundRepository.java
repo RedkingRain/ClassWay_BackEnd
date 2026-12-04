@@ -42,4 +42,18 @@ public interface RefundRepository extends JpaRepository<Refund, Integer> {
             @Param("status") RefundStatus status,
             Pageable pageable
     );
+
+    // 관리자 상세 조회: 환불 완료 이력 전체 최신순 조회 (ClassType 판별용 clazz까지 Fetch Join)
+    @Query("""
+            SELECT r FROM Refund r
+            JOIN FETCH r.orderItem oi
+            JOIN FETCH oi.clazz c
+            WHERE oi.order = :order
+              AND r.status = :status
+            ORDER BY r.processedAt DESC
+            """)
+    List<Refund> findCompletedRefundsListByOrder(
+            @Param("order") Order order,
+            @Param("status") RefundStatus status
+    );
 }
