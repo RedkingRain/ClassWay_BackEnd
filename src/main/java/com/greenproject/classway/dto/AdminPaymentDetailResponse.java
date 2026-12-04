@@ -25,6 +25,7 @@ public class AdminPaymentDetailResponse {
         private final String buyerName;
         private final String paymentMethod;
         private final LocalDateTime paidAt;
+        private final String failReason;
         private final int totalOrderAmount;
         private final int discountAmount;
         private final int paidAmount;

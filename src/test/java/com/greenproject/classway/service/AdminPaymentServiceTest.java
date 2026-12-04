@@ -278,7 +278,32 @@ class AdminPaymentServiceTest {
         assertEquals("EXPIRED", detail.getOrderSummary().getStatus());
         assertNull(detail.getOrderSummary().getPaymentMethod());
         assertNull(detail.getOrderSummary().getPaidAt());
+        assertNull(detail.getOrderSummary().getFailReason());
         assertTrue(detail.getRefundHistories().isEmpty());
+        verify(paymentService, never()).fetchTossPaymentSingle(any());
+    }
+
+    @Test
+    void 상세_조회시_결제_실패_주문이면_failReason을_반환한다() {
+        User buyer = user(10, "박서준");
+        Order order = order(104, "CW-20261018-000072", buyer, 62000, 0, 0, 62000, OrderStatus.FAILED);
+        Payment payment = new Payment();
+        payment.setOrder(order);
+        payment.setMethod("카드");
+        payment.setStatus(PaymentStatus.ABORTED);
+        payment.setFailReason("잔액이 부족합니다.");
+
+        when(orderRepository.findByOrderNoWithUser("CW-20261018-000072")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrder(order)).thenReturn(Optional.of(payment));
+        when(orderItemRepository.findByOrderWithClassAndSchedule(order)).thenReturn(List.of());
+        when(refundRepository.findCompletedRefundsListByOrder(order, RefundStatus.COMPLETED))
+                .thenReturn(List.of());
+
+        AdminPaymentDetailResponse detail = service.getAdminPaymentDetail("CW-20261018-000072");
+
+        assertEquals("FAILED", detail.getOrderSummary().getStatus());
+        assertEquals("잔액이 부족합니다.", detail.getOrderSummary().getFailReason());
+        assertNull(detail.getOrderSummary().getPaidAt());
         verify(paymentService, never()).fetchTossPaymentSingle(any());
     }
 

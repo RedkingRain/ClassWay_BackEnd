@@ -149,9 +149,13 @@ public class AdminPaymentService {
                 order, RefundStatus.COMPLETED
         );
 
-        // 3. 결제 수단(토스 API 조회 + DB 폴백) 및 승인 일시(미승인 건은 null) 추출
+        // 3. 결제 수단(토스 API 조회 + DB 폴백), 승인 일시(미승인 건은 null), 결제 실패 사유 추출
         String paymentMethod = resolvePaymentMethod(orderNo, payment);
         LocalDateTime paidAt = (payment != null) ? payment.getApprovedAt() : null;
+        String failReason = (payment != null
+                && (order.getStatus() == OrderStatus.FAILED || payment.getStatus() == PaymentStatus.ABORTED))
+                ? payment.getFailReason()
+                : null;
 
         // 4. 주문·결제 금액 요약 계산 (할인 = 쿠폰 + 포인트, 잔여 = 실결제 - 누적환불)
         int totalOrderAmount = Objects.requireNonNullElse(order.getTotalAmount(), 0);
@@ -170,6 +174,7 @@ public class AdminPaymentService {
                 .buyerName(order.getUser().getName())
                 .paymentMethod(paymentMethod)
                 .paidAt(paidAt)
+                .failReason(failReason)
                 .totalOrderAmount(totalOrderAmount)
                 .discountAmount(discountAmount)
                 .paidAmount(paidAmount)
