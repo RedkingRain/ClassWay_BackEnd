@@ -222,27 +222,25 @@ public class AuthService {
             userRepository.save(user);
         }
 
-        // 엑세스 토큰 발급
+        return issueTokens(user);
+    }
+
+    // 일반 로그인과 소셜 로그인이 같이 쓰는 토큰 발급
+    @Transactional
+    public LoginResponse issueTokens(User user) {
         String accessToken = tokenProvider.generateAccessToken(user.getEmail(), user.getId(), user.getRole().name());
         String refreshToken = tokenProvider.generateRefreshToken(user.getEmail());
 
-        // 3-1. 해당 유저의 기존 리프레시 토큰(들) 삭제
-        List<RefreshToken> tokens = refreshTokenRepository.findByUserId(user.getId());
-        refreshTokenRepository.deleteAll(tokens);
-
-        // 3-2. 해당 유저의 신규 리프레시 토큰 저장
         Date expiration = tokenProvider.getExpirationToken(refreshToken);
         LocalDateTime expirationDatetime = expiration.toInstant().atZone(
                 ZoneId.systemDefault()
         ).toLocalDateTime();
 
-        RefreshToken refreshTokenObj = new RefreshToken();
-        refreshTokenObj.setUser(user);
-        refreshTokenObj.setToken(refreshToken);
-        refreshTokenObj.setExpirationDatetime(expirationDatetime);
-        refreshTokenRepository.save(refreshTokenObj);
+        // 같은 회원의 로그인 요청을 줄 세움, 같은 회원 번호로 동시에 넣다가 서로 기다리는 일이 없게
+        userRepository.findByEmailForUpdate(user.getEmail());
+        // 회원당 리프레시 토큰은 하나, 없으면 넣고 있으면 바꿈
+        refreshTokenRepository.saveOrUpdate(user.getId(), refreshToken, expirationDatetime);
 
-        // 4. 로그인 성공
         return new LoginResponse(accessToken, refreshToken, user.getId(), user.getEmail(), user.getName(), user.getRole().name());
     }
 
@@ -514,6 +512,10 @@ public class AuthService {
         User user = userRepository.findByEmail(passwordResetRequest.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("입력하신 정보와 일치하는 회원이 존재하지 않습니다."));
 
+        // 인증번호 발송 때만 소셜 계정을 막으면, 소셜 가입 때 받은 번호로 이 API를 바로 불러 비밀번호를 만들 수 있음
+        if (user.getProvider() != UserProvider.LOCAL) {
+            throw new ResourceConflictException("소셜 로그인 계정입니다.");
+        }
         if (user.getStatus() == UserState.DISABLED) {
             throw new UnauthenticatedException("탈퇴 처리 된 회원 입니다.");
         } else if (user.getStatus() == UserState.WITHDRAWN) {

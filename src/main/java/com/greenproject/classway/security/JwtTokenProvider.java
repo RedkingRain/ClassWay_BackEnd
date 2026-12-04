@@ -1,5 +1,6 @@
 package com.greenproject.classway.security;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.security.Key;
 import java.util.Date;
+import java.util.Map;
 import java.util.UUID;
 
 // Token 생성 및 검증, 정보 추출 및 만료 처리 기능들을 모아놓은 클래스
@@ -19,6 +21,8 @@ public class JwtTokenProvider {
     private static final long ACCESS_TOKEN_VALIDITY = 1000 * 60 * 60;
     // 리프레시 토큰의 유효기간 (밀리초) (7일)
     private static final long REFRESH_TOKEN_VALIDITY = 1000 * 60 * 60 * 24 * 7;
+    // 소셜 인증은 화면을 오가는 동안만 필요해서 10분
+    private static final long SOCIAL_FLOW_TOKEN_VALIDITY = 1000 * 60 * 10;
 
     public JwtTokenProvider(
             @Value("${spring.jwt.secret}") String secretKey
@@ -128,5 +132,37 @@ public class JwtTokenProvider {
                 .parseClaimsJws(token)
                 .getBody()
                 .get("role", String.class);
+    }
+
+    // 소셜 인증 진행 토큰 생성 (state, 제공자, 소셜 회원 정보를 담음)
+    public String generateSocialFlowToken(Map<String, Object> claims) {
+        Date now = new Date();
+        Date expiry = new Date(now.getTime() + SOCIAL_FLOW_TOKEN_VALIDITY);
+
+        return Jwts.builder()
+                .addClaims(claims)
+                .claim("tokenType", "SOCIAL_FLOW")
+                .setIssuedAt(now)
+                .setExpiration(expiry)
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    // 소셜 인증 진행 토큰 읽기, 위조, 만료, 다른 종류 토큰이면 null
+    public Claims getSocialFlowClaims(String token) {
+        try {
+            Claims claims = Jwts.parserBuilder()
+                    .setSigningKey(key)
+                    .build()
+                    .parseClaimsJws(token)
+                    .getBody();
+
+            if (!"SOCIAL_FLOW".equals(claims.get("tokenType", String.class))) {
+                return null;
+            }
+            return claims;
+        } catch (JwtException | IllegalArgumentException e) {
+            return null;
+        }
     }
 }

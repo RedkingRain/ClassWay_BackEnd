@@ -56,7 +56,7 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
             )
             .authorizeHttpRequests(auth -> auth
-                    // 로그인, 회원가입, 토큰 재발급, 중복확인, 아이디 찾기, 비밀번호 초기화 허용
+                    // 로그인, 회원가입, 토큰 재발급, 중복확인, 아이디 찾기, 비밀번호 초기화, 소셜 인증 허용
                     .requestMatchers(
                             "/auth/signup/student",
                             "/auth/signup/tutor",
@@ -68,7 +68,8 @@ public class SecurityConfig {
                             "/auth/email_code_check",
                             "/auth/find_email",
                             "/auth/password_reset",
-                            "/auth/password_reset/check_email"
+                            "/auth/password_reset/check_email",
+                            "/auth/social/**"
                     )
                     .permitAll()
                     // 메인페이지 배너, 후기는 비로그인도 조회 가능
