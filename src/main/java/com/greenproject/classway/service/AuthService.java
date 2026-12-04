@@ -412,6 +412,19 @@ public class AuthService {
         mailSender.send(message);
     }
 
+    public void sendTemporaryPasswordEmail(String toEmail, String temporaryPassword) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setTo(toEmail);
+        message.setSubject("[ClassWay] 임시 비밀번호 안내");
+        message.setText("안녕하세요, ClassWay입니다.\n\n"
+                + "관리자가 비밀번호를 초기화했습니다.\n"
+                + "임시 비밀번호: " + temporaryPassword + "\n\n"
+                + "임시 비밀번호로 로그인할 수 있습니다.\n"
+                + "새 비밀번호를 설정하려면 비밀번호 찾기에서 별도 이메일 인증을 진행해 주세요.\n"
+                + "감사합니다.");
+        mailSender.send(message);
+    }
+
     // 이메일 인증번호 검증
     @Transactional(readOnly = true)
     public void verifyEmailCode(EmailVerifyRequest emailVerifyRequest) {
