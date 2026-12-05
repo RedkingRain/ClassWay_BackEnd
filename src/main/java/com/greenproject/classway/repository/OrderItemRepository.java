@@ -15,6 +15,36 @@ import java.util.List;
 
 @Repository
 public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
+    interface UpcomingReservationCount {
+        Integer getClassId();
+        Long getReservationCount();
+    }
+
+    @Query("""
+            SELECT oi.clazz.classId AS classId, COUNT(oi) AS reservationCount
+            FROM OrderItem oi JOIN oi.schedule s
+            WHERE oi.clazz.classId IN :classIds
+              AND oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
+              AND s.startAt > :now
+              AND s.status IN (com.greenproject.classway.global.ScheduleStatus.OPEN,
+                               com.greenproject.classway.global.ScheduleStatus.FULL,
+                               com.greenproject.classway.global.ScheduleStatus.CANCELED)
+            GROUP BY oi.clazz.classId
+            """)
+    List<UpcomingReservationCount> countUpcomingPaidReservations(@Param("classIds") List<Integer> classIds,
+                                                                  @Param("now") java.time.LocalDateTime now);
+    @Query("""
+            SELECT oi FROM OrderItem oi
+            JOIN FETCH oi.order o
+            JOIN FETCH o.user
+            JOIN FETCH oi.schedule s
+            WHERE oi.clazz.status = com.greenproject.classway.global.ClassStatus.STOPPED
+              AND oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
+              AND s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
+              AND (:classId IS NULL OR oi.clazz.classId = :classId)
+            ORDER BY oi.orderItemId
+            """)
+    List<OrderItem> findPaidStoppedItems(@Param("classId") Integer classId);
     void deleteByOrderIn(List<Order> orders);
     List<OrderItem> findByOrder(Order order);
 
