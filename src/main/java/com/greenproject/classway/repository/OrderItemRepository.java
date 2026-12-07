@@ -21,6 +21,19 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
     // 결제 내역 목록 조회 시 주문별 대표 상품명 및 썸네일 일괄 조회 (N+1 방지)
     List<OrderItem> findByOrderIn(Collection<Order> orders);
 
+    // 관리자 목록 조회: 주문별 첫 번째 대표 클래스명 기준 일관성을 위해 orderItemId 오름차순 정렬
+    List<OrderItem> findByOrderInOrderByOrderItemIdAsc(Collection<Order> orders);
+
+    // 관리자 상세 조회: N+1 방지를 위해 clazz, schedule 일괄 Fetch Join
+    @Query("""
+            SELECT oi FROM OrderItem oi
+            JOIN FETCH oi.clazz c
+            LEFT JOIN FETCH oi.schedule s
+            WHERE oi.order = :order
+            ORDER BY oi.orderItemId ASC
+            """)
+    List<OrderItem> findByOrderWithClassAndSchedule(@Param("order") Order order);
+
     // 상세 주문 내역 화면: PAID 상태인 주문 항목만 4건씩 페이징 조회
     Page<OrderItem> findByOrderAndStatusOrderByOrderItemIdAsc(Order order, OrderItemStatus status, Pageable pageable);
 
