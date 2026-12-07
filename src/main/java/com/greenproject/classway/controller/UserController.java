@@ -11,6 +11,9 @@ import com.greenproject.classway.dto.ReviewWriteRequest;
 import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
+import com.greenproject.classway.service.WishService;
+import com.greenproject.classway.dto.MyWishResponse;
+import com.greenproject.classway.dto.WishDeleteRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -36,6 +39,21 @@ public class UserController {
     private final UserService userService;   // 실제 처리는 Service에게 맡김
     private final ReservationService reservationService;
     private final ReviewService reviewService;
+    private final WishService wishService;
+
+    @Operation(summary = "내 찜 목록 조회")
+    @GetMapping("/wishes")
+    public ResponseEntity<ApiResponse<Page<MyWishResponse>>> getMyWishes(
+            @PageableDefault(size = 12) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(wishService.getMyWishes(pageable)));
+    }
+
+    @Operation(summary = "선택한 내 찜 해제")
+    @DeleteMapping("/wishes")
+    public ResponseEntity<ApiResponse<Void>> deleteMyWishes(@Valid @RequestBody WishDeleteRequest request) {
+        wishService.deleteMyWishes(request.classIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     @Operation(summary = "내 후기 목록 조회")
     @GetMapping("/reviews")
