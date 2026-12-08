@@ -283,8 +283,8 @@ public class AdminService {
         }
 
         // 4. 신청자에게 승인 알림 (같은 트랜잭션 → 알림 저장이 실패하면 승인도 취소)
-        // TODO: 알림 클릭 시 이동할 주소(linkUrl)는 프론트와 협의 후 지정
-        alarmService.send(applicant, AlarmType.CONFIRM, "강사 신청이 승인되었습니다.", null);
+        alarmService.send(applicant, AlarmType.CONFIRM,
+                "강사 신청이 승인되었습니다.", "/instructor/dashboard");
     }
     //====================================
     // 강사 반려 (ADMIN-002)
@@ -315,9 +315,8 @@ public class AdminService {
         }
 
         // 4. 신청자에게 반려 알림 (사유 포함, 100자 넘으면 AlarmService가 자름)
-        // TODO: 알림 클릭 시 이동할 주소(linkUrl)는 프론트와 협의 후 지정
         alarmService.send(applicant, AlarmType.CONFIRM,
-                "강사 신청이 반려되었습니다. 사유: " + request.getRejectReason(), null);
+                "강사 신청이 반려되었습니다. 사유: " + request.getRejectReason(), "/instructor");
     }
 
     //====================================
