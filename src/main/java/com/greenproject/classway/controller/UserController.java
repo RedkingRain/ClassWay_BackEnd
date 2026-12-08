@@ -3,6 +3,7 @@ package com.greenproject.classway.controller;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
+import com.greenproject.classway.dto.WithdrawalEligibilityResponse;
 import com.greenproject.classway.dto.MyReservationResponse;
 import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.UserService;
@@ -30,6 +31,19 @@ public class UserController {
 
     private final UserService userService;   // 실제 처리는 Service에게 맡김
     private final ReservationService reservationService;
+
+    @Operation(summary = "회원 탈퇴 가능 여부 조회")
+    @GetMapping("/withdraw")
+    public ResponseEntity<ApiResponse<WithdrawalEligibilityResponse>> getWithdrawEligibility() {
+        return ResponseEntity.ok(ApiResponse.ok(userService.getWithdrawalEligibility()));
+    }
+
+    @Operation(summary = "회원 탈퇴")
+    @DeleteMapping("/withdraw")
+    public ResponseEntity<ApiResponse<Void>> withdraw() {
+        userService.withdraw();
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     // ==================================================
     // 회원 정보 조회 (MY-001)
