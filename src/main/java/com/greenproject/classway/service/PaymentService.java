@@ -260,6 +260,15 @@ public class PaymentService {
                     .build();
         }
 
+        // 주문 준비 뒤 관리자가 판매를 중지했으면 토스 승인 전에 차단한다.
+        for (OrderItem item : orderItemRepository.findByOrder(order)) {
+            ClassEntity currentClass = classEntityRepository.findById(item.getClazz().getClassId())
+                    .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
+            if (currentClass.getStatus() != ClassStatus.PUBLISHED) {
+                throw new InvalidStateException("판매 상태가 변경된 클래스가 있습니다. 결제를 다시 진행해 주세요.");
+            }
+        }
+
         String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
         RestClient restClient = createTimeoutRestClient();
 
@@ -339,6 +348,13 @@ public class PaymentService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ConfirmResponse completeReservationInTx(Order order, Payment payment, String paymentKey, TossApproveResponse tossResponse) {
         return executeInNewTransaction(() -> {
+            // 관리자 판매 중지와 락 순서를 맞춘다: 클래스 행을 먼저, 주문 행을 나중에 잠근다.
+            Map<Integer, ClassEntity> lockedClasses = new HashMap<>();
+            orderItemRepository.findByOrder(order).stream()
+                    .map(item -> item.getClazz().getClassId()).distinct().sorted()
+                    .forEach(classId -> lockedClasses.put(classId,
+                            classEntityRepository.findByIdWithLock(classId)
+                                    .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."))));
             // 독립 트랜잭션 내부에서 Order 행에 비관적 락을 걸고 DB의 최신 상태를 다시 조회 (동시 중복 요청 직렬화)
             Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo())
                     .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
@@ -365,6 +381,30 @@ public class PaymentService {
 
             List<OrderItem> orderItems = orderItemRepository.findByOrder(lockedOrder);
             Map<Integer, ClassSchedule> lockedSchedules = new HashMap<>();
+
+            // 토스 승인과 동시에 판매 중지가 일어날 수 있으므로 클래스 행을 잠그고 다시 확인한다.
+            for (OrderItem item : orderItems) {
+                ClassEntity currentClass = lockedClasses.get(item.getClazz().getClassId());
+                if (currentClass.getStatus() != ClassStatus.PUBLISHED) {
+                    boolean isCancelDone = tryAutoCancelTossPayment(
+                            paymentKey, "판매 중지로 인한 결제 자동 환불", 2);
+                    lockedOrder.setStatus(OrderStatus.CANCELED);
+                    orderRepository.save(lockedOrder);
+                    for (OrderItem oi : orderItems) oi.setStatus(OrderItemStatus.CANCELED);
+                    orderItemRepository.saveAll(orderItems);
+                    lockedPayment.setPaymentKey(paymentKey);
+                    lockedPayment.setStatus(isCancelDone ? PaymentStatus.CANCELED : PaymentStatus.DONE);
+                    lockedPayment.setFailReason(isCancelDone ? "RESERVATION_FAILED" : "AUTO_CANCEL_RETRY_NEEDED");
+                    paymentRepository.save(lockedPayment);
+                    return ConfirmResponse.builder()
+                            .orderNo(lockedOrder.getOrderNo())
+                            .amount(lockedOrder.getFinalAmount())
+                            .status("RESERVATION_FAILED")
+                            .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
+                            .message("판매 중지된 클래스가 있어 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
+                            .build();
+                }
+            }
 
             // 1. 오프라인 클래스 정원 비관적 락 재검증
             for (OrderItem item : orderItems) {
@@ -625,11 +665,24 @@ public class PaymentService {
     // =========================================================================
     @Transactional
     public RefundResponse refundOrder(RefundRequest request) {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        return refundOrderInternal(request, false);
+    }
+
+    // 관리자 판매 중지로 취소된 오프라인 회차를 위약금 없이 환불한다.
+    // 기존 취소 엔진의 토스 멱등키, 예약·정원·결제 상태 반영을 그대로 사용한다.
+    @Transactional
+    public RefundResponse refundOrderForAdmin(OrderItem item) {
+        RefundRequest request = new RefundRequest(item.getOrder().getOrderNo(), "클래스 판매 중지에 따른 전액 환불");
+        request.setOrder_item_id(item.getOrderItemId());
+        return refundOrderInternal(request, true);
+    }
+
+    private RefundResponse refundOrderInternal(RefundRequest request, boolean adminForced) {
+        String email = adminForced ? null : SecurityContextHolder.getContext().getAuthentication().getName();
         Order order = orderRepository.findByOrderNoWithLock(request.getOrder_no())
                 .orElseThrow(() -> new ResourceNotFoundException("해당 주문을 찾을 수 없습니다: " + request.getOrder_no()));
 
-        if (!order.getUser().getEmail().equals(email)) {
+        if (!adminForced && !order.getUser().getEmail().equals(email)) {
             throw new InvalidStateException("본인의 주문만 환불할 수 있습니다.");
         }
 
@@ -696,7 +749,9 @@ public class PaymentService {
         // 선택된 강의들에 대해 정책 기반 환불 자격 및 환불율 검증 (evaluateRefundPolicy 공용 메서드 사용)
         for (OrderItem item : targetItemsToRefund) {
             Reservation reservation = reservationRepository.findByOrderItem(item).orElse(null);
-            RefundPolicyResult policy = evaluateRefundPolicy(item, payment, reservation);
+            RefundPolicyResult policy = adminForced
+                    ? new RefundPolicyResult(true, 100, "관리자 판매 중지")
+                    : evaluateRefundPolicy(item, payment, reservation);
             if (!policy.refundable()) {
                 throw new InvalidStateException(policy.reason());
             }

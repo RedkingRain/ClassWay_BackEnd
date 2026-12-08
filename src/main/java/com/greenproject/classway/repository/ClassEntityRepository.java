@@ -10,11 +10,16 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface ClassEntityRepository extends JpaRepository<ClassEntity, Integer> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM ClassEntity c WHERE c.classId = :classId")
+    Optional<ClassEntity> findByIdWithLock(@Param("classId") Integer classId);
     // 번호 + 상태로 클래스 찾기 → 상세는 PUBLISHED(공개)만 보여줌
     Optional<ClassEntity> findByClassIdAndStatus(Integer classId, ClassStatus status);
 
@@ -44,6 +49,21 @@ public interface ClassEntityRepository extends JpaRepository<ClassEntity, Intege
                                     @Param("classType") ClassType classType,
                                     @Param("region") String region,
                                     Pageable pageable);
+
+    @EntityGraph(attributePaths = {"category", "tutor", "tutor.user"})
+    @Query("""
+            SELECT c FROM ClassEntity c
+            WHERE c.status <> com.greenproject.classway.global.ClassStatus.DRAFT
+              AND (:status IS NULL OR c.status = :status)
+              AND (:categoryId IS NULL OR c.category.categoryId = :categoryId)
+              AND (:keyword IS NULL OR c.title LIKE CONCAT('%', :keyword, '%')
+                   OR c.tutor.user.name LIKE CONCAT('%', :keyword, '%')
+                   OR c.tutor.user.nickname LIKE CONCAT('%', :keyword, '%'))
+            """)
+    Page<ClassEntity> searchAdminClasses(@Param("status") ClassStatus status,
+                                         @Param("categoryId") Integer categoryId,
+                                         @Param("keyword") String keyword,
+                                         Pageable pageable);
 
     // 번호 목록에 있는 클래스 한 번에 (카테고리,강사 같이) — 순서는 보장 안 됨
     @EntityGraph(attributePaths = {"category", "tutor", "tutor.user"})
