@@ -85,6 +85,17 @@ public class AuthController {
                 .body(ApiResponse.ok());
     }
 
+    @Operation(summary = "로그인한 회원 비밀번호 변경")
+    @PatchMapping("/password/change")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            @Valid @RequestBody PasswordChangeRequest request,
+            @RequestHeader("Authorization") String authorization) {
+        authService.changePassword(request, authorization.substring(7));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO))
+                .body(ApiResponse.ok());
+    }
+
     @Operation(summary = "엑세스 토큰 재발급 API", description = "엑세스 토큰의 짧은 만료 주기로 강제 로그아웃 방지를 위해 리프레시 토큰이 살아 있을 동안 엑세스 토큰 재발급")
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<RefreshResponse>> refresh(
