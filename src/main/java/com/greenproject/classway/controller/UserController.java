@@ -12,8 +12,11 @@ import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
 import com.greenproject.classway.service.WishService;
+import com.greenproject.classway.service.ClassQnaService;
 import com.greenproject.classway.dto.MyWishResponse;
 import com.greenproject.classway.dto.WishDeleteRequest;
+import com.greenproject.classway.dto.MyClassQnaResponse;
+import com.greenproject.classway.dto.ClassQnaDeleteRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -40,6 +43,21 @@ public class UserController {
     private final ReservationService reservationService;
     private final ReviewService reviewService;
     private final WishService wishService;
+    private final ClassQnaService classQnaService;
+
+    @Operation(summary = "내 클래스 문의 목록 조회")
+    @GetMapping("/qnas")
+    public ResponseEntity<ApiResponse<Page<MyClassQnaResponse>>> getMyQnas(
+            @PageableDefault(size = 10) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(classQnaService.getMyQnas(pageable)));
+    }
+
+    @Operation(summary = "선택한 내 클래스 문의 삭제")
+    @DeleteMapping("/qnas")
+    public ResponseEntity<ApiResponse<Void>> deleteMyQnas(@Valid @RequestBody ClassQnaDeleteRequest request) {
+        classQnaService.deleteMyQnas(request.qnaIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     @Operation(summary = "내 찜 목록 조회")
     @GetMapping("/wishes")

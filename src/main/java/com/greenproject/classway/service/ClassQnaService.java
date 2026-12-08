@@ -2,6 +2,7 @@ package com.greenproject.classway.service;
 
 import com.greenproject.classway.dto.ClassQnaCreateRequest;
 import com.greenproject.classway.dto.ClassQnaListResponse;
+import com.greenproject.classway.dto.MyClassQnaResponse;
 import com.greenproject.classway.entity.ClassEntity;
 import com.greenproject.classway.entity.ClassQna;
 import com.greenproject.classway.entity.User;
@@ -9,17 +10,23 @@ import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.exceptions.UnauthenticatedException;
 import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.repository.ClassEntityRepository;
 import com.greenproject.classway.repository.ClassQnaRepository;
 import com.greenproject.classway.repository.UserRepository;
 import lombok.AllArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.time.LocalDateTime;
 
 // 클래스 상세 Q&A 탭 (CLASS-003)
 @Service
@@ -31,6 +38,41 @@ public class ClassQnaService {
 
     // size=100000 같은 요청 막기 (수강평 목록과 같은 한도)
     private static final int MAX_QNA_PAGE_SIZE = 20;
+
+    @Transactional(readOnly = true)
+    public Page<MyClassQnaResponse> getMyQnas(Pageable pageable) {
+        User user = currentUser();
+        int size = Math.min(Math.max(pageable.getPageSize(), 1), MAX_QNA_PAGE_SIZE);
+        Pageable safePage = PageRequest.of(Math.max(pageable.getPageNumber(), 0), size,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("qnaId")));
+        return classQnaRepository.findMyClassQnas(user.getId(), safePage).map(qna ->
+                new MyClassQnaResponse(qna.getQnaId(), qna.getClazz().getClassId(), qna.getClazz().getTitle(),
+                        qna.getQuestion(), Boolean.TRUE.equals(qna.getIsSecret()), qna.getAnswer(),
+                        qna.getCreatedAt(), qna.getAnsweredAt()));
+    }
+
+    @Transactional
+    public void deleteMyQnas(List<Integer> qnaIds) {
+        User user = currentUser();
+        LinkedHashSet<Integer> ids = new LinkedHashSet<>(qnaIds);
+        if (ids.size() != qnaIds.size() || ids.size() > 50 || ids.stream().anyMatch(id -> id <= 0)) {
+            throw new com.greenproject.classway.exceptions.InvalidStateException("삭제할 문의 목록이 올바르지 않습니다.");
+        }
+        List<ClassQna> qnas = classQnaRepository.findAllForMyDelete(List.copyOf(ids));
+        if (qnas.size() != ids.size() || qnas.stream().anyMatch(qna -> qna.getLecture() != null
+                || !qna.getUser().getId().equals(user.getId()))) {
+            throw new ResourceNotFoundException("삭제할 문의를 찾을 수 없습니다.");
+        }
+        LocalDateTime deletedAt = LocalDateTime.now();
+        qnas.forEach(qna -> { qna.setIsDeleted(true); qna.setDeletedAt(deletedAt); });
+        classQnaRepository.flush();
+    }
+
+    private User currentUser() {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("사용자를 찾을 수 없습니다."));
+    }
 
     // loginEmail: 로그인한 사람의 이메일 (비로그인이면 null)
     @Transactional(readOnly = true)
