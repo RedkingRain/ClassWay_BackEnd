@@ -99,13 +99,18 @@ public class UserService {
      */
     @Transactional // 데이터를 바꾸는 작업이라 readOnly 없이
     public void updateMyProfile(MyProfileUpdateRequest request) {
+        updateMyProfile(request.getNickname(), request.getPhone());
+    }
+
+    @Transactional
+    public void updateMyProfile(String nickname, String phone) {
         // 1. 로그인한 사용자 찾기(공통 메서드 재사용)
         User user = findLoginUser();
 
         // 2. 닉네임 중복 검사
         // - 내 현재 닉네임을 그대로 저장하는 건 중복 아님. (기능 명세서 비고)
         // - 닉네임이 "바뀐 경우에만" DB에서 중복 확인
-        String newNickname = request.getNickname();
+        String newNickname = nickname;
         boolean nicknameChanged = !newNickname.equals(user.getNickname());
 
         if (nicknameChanged && userRepository.existsByNickname(newNickname)) {
@@ -116,7 +121,7 @@ public class UserService {
 
         // 연락처는 하이픈을 지우고 숫자만 저장 (010-1234-5678 -> 01012345678)
         // 하이픈 표시는 프론트가 화면에서 붙임
-        user.setPhone(request.getPhone().replace("-",""));
+        user.setPhone(phone.replace("-",""));
 
         // 4. users 테이블에 저장 (팀 규칙: save 명시적)
         userRepository.save(user);
