@@ -20,6 +20,11 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -73,7 +78,8 @@ class TutorReapplicationServiceTest {
         TutorsCareerFile remove = new TutorsCareerFile();
         remove.setFileId(2);
         when(careerFileRepository.findByTutorOrderByFileIdAsc(tutor)).thenReturn(List.of(keep, remove));
-        MockMultipartFile upload = new MockMultipartFile("documentFiles", "new.pdf", "application/pdf", new byte[]{1});
+        MockMultipartFile upload = new MockMultipartFile("documentFiles", "new.pdf", "application/pdf",
+                "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.US_ASCII));
         when(fileStorageService.storeFiles(List.of(upload))).thenReturn(List.of("/upload/12345678-1234-1234-1234-123456789012_new.pdf"));
         when(tutorRepository.updateAppliedAt(eq(12), any(LocalDateTime.class))).thenReturn(1);
 
@@ -110,6 +116,48 @@ class TutorReapplicationServiceTest {
 
         verify(fileStorageService, never()).storeFiles(any());
         assertEquals(TutorApprovalStatus.REJECTED, tutor.getApprovalStatus());
+    }
+
+    @Test
+    void 파일명과_타입만_위조한_자료는_저장하지_않는다() {
+        Tutor tutor = rejectedTutor();
+        when(careerFileRepository.findByTutorOrderByFileIdAsc(tutor)).thenReturn(List.of());
+        List<MockMultipartFile> invalidFiles = List.of(
+                new MockMultipartFile("documentFiles", "fake.pdf", "application/pdf", new byte[]{1, 2, 3}),
+                new MockMultipartFile("documentFiles", "fake.jpg", "image/jpeg", new byte[]{1, 2, 3}),
+                new MockMultipartFile("documentFiles", "fake.png", "image/png", new byte[]{1, 2, 3}),
+                new MockMultipartFile("documentFiles", "header-only.pdf", "application/pdf",
+                        "%PDF-1.4\ninvalid".getBytes(StandardCharsets.US_ASCII)));
+
+        for (MockMultipartFile invalid : invalidFiles) {
+            assertThrows(InvalidStateException.class,
+                    () -> service.reapply("경력", List.of(), List.of(invalid)));
+        }
+
+        verify(fileStorageService, never()).storeFiles(any());
+        assertEquals(TutorApprovalStatus.REJECTED, tutor.getApprovalStatus());
+    }
+
+    @Test
+    void 실제_JPEG와_PNG_파일은_저장한다() throws IOException {
+        Tutor tutor = rejectedTutor();
+        when(careerFileRepository.findByTutorOrderByFileIdAsc(tutor)).thenReturn(List.of());
+        MockMultipartFile jpeg = imageFile("photo.jpg", "image/jpeg", "jpeg");
+        MockMultipartFile png = imageFile("certificate.png", "image/png", "png");
+        when(fileStorageService.storeFiles(List.of(jpeg, png)))
+                .thenReturn(List.of("/upload/photo.jpg", "/upload/certificate.png"));
+        when(tutorRepository.updateAppliedAt(eq(12), any(LocalDateTime.class))).thenReturn(1);
+
+        service.reapply("경력", List.of(), List.of(jpeg, png));
+
+        verify(careerFileRepository).save(argThat(file -> file.getFileName().equals("photo.jpg")));
+        verify(careerFileRepository).save(argThat(file -> file.getFileName().equals("certificate.png")));
+    }
+
+    private MockMultipartFile imageFile(String name, String mime, String format) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), format, output);
+        return new MockMultipartFile("documentFiles", name, mime, output.toByteArray());
     }
 
     @Test

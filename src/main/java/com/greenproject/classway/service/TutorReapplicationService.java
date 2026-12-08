@@ -22,7 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -32,6 +34,13 @@ import java.util.Set;
 public class TutorReapplicationService {
     private static final int MAX_FILE_COUNT = 5;
     private static final long MAX_FILE_BYTES = 10L * 1024 * 1024;
+    private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PDF_END = "%%EOF".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] JPEG_HEADER = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+    private static final byte[] JPEG_END = {(byte) 0xFF, (byte) 0xD9};
+    private static final byte[] PNG_HEADER = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    private static final byte[] PNG_END = {0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44,
+            (byte) 0xAE, 0x42, 0x60, (byte) 0x82};
 
     private final UserRepository userRepository;
     private final TutorRepository tutorRepository;
@@ -120,9 +129,50 @@ public class TutorReapplicationService {
         boolean allowed = lowerName.endsWith(".pdf") && "application/pdf".equals(mime)
                 || (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) && "image/jpeg".equals(mime)
                 || lowerName.endsWith(".png") && "image/png".equals(mime);
-        if (!allowed) {
+        if (!allowed || !matchesFileSignature(file, lowerName)) {
             throw new InvalidStateException("PDF, JPG, PNG 파일만 첨부할 수 있습니다.");
         }
+    }
+
+    private boolean matchesFileSignature(MultipartFile file, String lowerName) {
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new InvalidStateException("증빙 자료를 읽을 수 없습니다.");
+        }
+        if (lowerName.endsWith(".pdf")) {
+            if (!startsWith(bytes, PDF_HEADER) || bytes.length < 8
+                    || !isDigit(bytes[5]) || bytes[6] != '.' || !isDigit(bytes[7])) {
+                return false;
+            }
+            int firstEndIndex = Math.max(0, bytes.length - 1024);
+            for (int index = bytes.length - PDF_END.length; index >= firstEndIndex; index--) {
+                if (Arrays.equals(bytes, index, index + PDF_END.length, PDF_END, 0, PDF_END.length)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+            return startsWith(bytes, JPEG_HEADER) && endsWith(bytes, JPEG_END);
+        }
+        return startsWith(bytes, PNG_HEADER) && endsWith(bytes, PNG_END);
+    }
+
+    private boolean startsWith(byte[] bytes, byte[] signature) {
+        return bytes.length >= signature.length
+                && Arrays.equals(bytes, 0, signature.length, signature, 0, signature.length);
+    }
+
+    private boolean endsWith(byte[] bytes, byte[] signature) {
+        return bytes.length >= signature.length
+                && Arrays.equals(bytes, bytes.length - signature.length, bytes.length,
+                signature, 0, signature.length);
+    }
+
+    private boolean isDigit(byte value) {
+        return value >= '0' && value <= '9';
     }
 
     private Long fileSize(String path) {
