@@ -36,7 +36,7 @@ public class TutorProfileService {
         tutor.setCareer(request.career() == null ? null : request.career().trim());
     }
 
-    private Tutor approvedTutor() {
+    public Tutor approvedTutor() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 회원입니다."));
