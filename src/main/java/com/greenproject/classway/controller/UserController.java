@@ -6,6 +6,11 @@ import com.greenproject.classway.dto.MyProfileUpdateRequest;
 import com.greenproject.classway.dto.MyReservationResponse;
 import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.UserService;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.web.multipart.MultipartFile;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -31,6 +36,24 @@ public class UserController {
     private final UserService userService;   // 실제 처리는 Service에게 맡김
     private final ReservationService reservationService;
 
+    @GetMapping("/profile-image")
+    public ResponseEntity<Resource> getProfileImage() {
+        Resource image = userService.getProfileImage();
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaTypeFactory.getMediaType(image.getFilename()).orElse(MediaType.APPLICATION_OCTET_STREAM)).body(image);
+    }
+
+    @PostMapping(value = "/profile-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Void>> updateProfileImage(@RequestPart("image") MultipartFile image) {
+        userService.updateProfileImage(image, 5L * 1024 * 1024);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @DeleteMapping("/profile-image")
+    public ResponseEntity<ApiResponse<Void>> deleteProfileImage() {
+        userService.deleteProfileImage();
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
     // ==================================================
     // 회원 정보 조회 (MY-001)
     // ==================================================

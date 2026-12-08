@@ -6,6 +6,10 @@ import com.greenproject.classway.entity.User;
 import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.repository.UserRepository;
+import com.greenproject.classway.service.file.FileStorageService;
+import org.springframework.core.io.Resource;
+import org.springframework.web.multipart.MultipartFile;
+import java.util.List;
 import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -24,6 +28,39 @@ import com.greenproject.classway.exceptions.InvalidStateException;
 public class UserService {
 
     private final UserRepository userRepository;    // users 테이블 조회·수정용
+    private final FileStorageService fileStorageService;
+
+    /**
+     * S3 전환 시 프로필 이미지 저장·조회 계약을 함께 확인한다.
+     * 기존 users.profile_image의 로컬 경로는 이전하거나 계속 읽을 수 있어야 한다.
+     * 저장 값은 클래스 상세에서 img src로도 사용하므로 S3 키와 공개 URL의 사용 방식을 맞춘다.
+     * 조회 응답은 Resource 파일명으로 이미지 형식을 판별한다.
+     * 현재 교체·삭제는 DB 참조만 바꾸며 저장된 파일은 지우지 않는다.
+     * FileStorageService를 전역 교체한다면 AdminService의 로컬 파일 직접 조회도 수정해야 한다.
+     */
+    @Transactional(readOnly = true)
+    public Resource getProfileImage() {
+        String path = findLoginUser().getProfileImage();
+        if (path == null || path.isBlank()) throw new ResourceNotFoundException("프로필 사진이 없습니다.");
+        return fileStorageService.loadFile(path);
+    }
+
+    @Transactional
+    public void updateProfileImage(MultipartFile image, long maxBytes) {
+        if (image == null || image.isEmpty() || image.getSize() > maxBytes
+                || !("image/jpeg".equals(image.getContentType()) || "image/png".equals(image.getContentType()))) {
+            throw new InvalidStateException("JPG 또는 PNG 이미지 파일을 용량 제한에 맞게 선택해 주세요.");
+        }
+        User user = findLoginUser();
+        List<String> paths = fileStorageService.storeFiles(List.of(image));
+        user.setProfileImage(paths.get(0));
+    }
+
+    @Transactional
+    public void deleteProfileImage() {
+        findLoginUser().setProfileImage(null);
+    }
+
 
     // ==================================================
     // 회원 정보 조회 (MY-001)
