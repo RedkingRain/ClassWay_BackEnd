@@ -6,10 +6,46 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 
 public interface ClassQnaRepository extends JpaRepository<ClassQna, Integer> {
+    @EntityGraph(attributePaths = {"clazz", "user", "lecture"})
+    @Query("""
+            SELECT q FROM ClassQna q
+            WHERE q.clazz.tutor.tutorId = :tutorId
+              AND q.isDeleted = false
+              AND (:answered IS NULL OR (:answered = true AND q.answer IS NOT NULL)
+                   OR (:answered = false AND q.answer IS NULL))
+              AND (:lectureOnly IS NULL OR (:lectureOnly = true AND q.lecture IS NOT NULL)
+                   OR (:lectureOnly = false AND q.lecture IS NULL))
+            ORDER BY q.createdAt DESC, q.qnaId DESC
+            """)
+    Page<ClassQna> findTutorQnas(@Param("tutorId") Integer tutorId,
+                                  @Param("answered") Boolean answered,
+                                  @Param("lectureOnly") Boolean lectureOnly,
+                                  Pageable pageable);
+
+    @Query("""
+            SELECT COUNT(q) FROM ClassQna q
+            WHERE q.clazz.tutor.tutorId = :tutorId AND q.isDeleted = false AND q.answer IS NULL
+              AND (:lectureOnly IS NULL OR (:lectureOnly = true AND q.lecture IS NOT NULL)
+                   OR (:lectureOnly = false AND q.lecture IS NULL))
+            """)
+    long countTutorWaitingQnas(@Param("tutorId") Integer tutorId,
+                               @Param("lectureOnly") Boolean lectureOnly);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT q FROM ClassQna q
+            JOIN FETCH q.user
+            WHERE q.qnaId = :qnaId AND q.clazz.tutor.tutorId = :tutorId AND q.isDeleted = false
+            """)
+    java.util.Optional<ClassQna> findTutorQnaForUpdate(@Param("qnaId") Integer qnaId,
+                                                        @Param("tutorId") Integer tutorId);
+
     @EntityGraph(attributePaths = {"clazz"})
     @Query(value = "SELECT q FROM ClassQna q WHERE q.user.id = :userId AND q.lecture IS NULL AND q.isDeleted = false ORDER BY q.createdAt DESC, q.qnaId DESC",
             countQuery = "SELECT COUNT(q) FROM ClassQna q WHERE q.user.id = :userId AND q.lecture IS NULL AND q.isDeleted = false")
