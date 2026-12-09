@@ -350,12 +350,6 @@ public class AuthService {
 
     }
 
-    // 회원 탈퇴
-    @Transactional
-    public void deleteUser() {
-
-    }
-
     // 닉네임 중복 체크
     @Transactional(readOnly = true)
     public void checkNicknameDuplicate(NicknameCheckRequest nicknameCheckRequest) {

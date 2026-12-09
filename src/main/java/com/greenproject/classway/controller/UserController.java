@@ -3,6 +3,7 @@ package com.greenproject.classway.controller;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
+import com.greenproject.classway.dto.WithdrawalEligibilityResponse;
 import com.greenproject.classway.dto.MyReservationResponse;
 import com.greenproject.classway.dto.MyReviewResponse;
 import com.greenproject.classway.dto.ReviewDeleteRequest;
@@ -99,6 +100,19 @@ public class UserController {
     @DeleteMapping("/reviews")
     public ResponseEntity<ApiResponse<Void>> deleteMyReviews(@Valid @RequestBody ReviewDeleteRequest request) {
         reviewService.deleteMyReviews(request.reviewIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "회원 탈퇴 가능 여부 조회")
+    @GetMapping("/withdraw")
+    public ResponseEntity<ApiResponse<WithdrawalEligibilityResponse>> getWithdrawEligibility() {
+        return ResponseEntity.ok(ApiResponse.ok(userService.getWithdrawalEligibility()));
+    }
+
+    @Operation(summary = "회원 탈퇴")
+    @DeleteMapping("/withdraw")
+    public ResponseEntity<ApiResponse<Void>> withdraw() {
+        userService.withdraw();
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
