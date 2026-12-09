@@ -117,9 +117,11 @@ public class PaymentService {
             orderRepository.deleteAll(ordersToDelete);
         }
 
-        int calculatedTotalAmount = 0;
+        long calculatedTotalAmount = 0;
         List<OrderItem> orderItemsToSave = new ArrayList<>();
         String firstClassTitle = null;
+        // 한 주문에 같은 일정이 여러 번 들어 있으면, 인원을 모두 더해서 정원을 넘는지 확인하려고 일정별 인원을 모아 둠
+        Map<Integer, Integer> requestedBySchedule = new HashMap<>();
 
         // TSID 기반 고유 주문번호 생성 및 10분 유효 대기 주문 엔티티 초기화
         String orderNo = TsidUtil.generateOrderNo();
@@ -149,7 +151,9 @@ public class PaymentService {
                     throw new InvalidStateException("오프라인 클래스는 일정을 선택해야 합니다.");
                 }
 
+                // 다른 클래스의 일정 번호를 끼워 넣지 못하게 이 클래스의 일정인지 확인 (장바구니와 같은 규칙)
                 schedule = classScheduleRepository.findById(itemReq.getScheduleId())
+                        .filter((s) -> s.getClazz().getClassId().equals(clazz.getClassId()))
                         .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
 
                 if (schedule.getStatus() != ScheduleStatus.OPEN) {
@@ -158,15 +162,21 @@ public class PaymentService {
 
                 int reservedCount = orderItemRepository.countReservedCapacity(schedule.getScheduleId());
                 int remaining = schedule.getCapacity() - reservedCount;
+                int requested = requestedBySchedule.getOrDefault(schedule.getScheduleId(), 0) + itemReq.getQuantity();
+                requestedBySchedule.put(schedule.getScheduleId(), requested);
 
-                if (remaining <= 0 || remaining < itemReq.getQuantity()) {
+                if (remaining <= 0 || remaining < requested) {
                     throw new InvalidStateException("이미 마감된 클래스가 있습니다.");
                 }
             }
 
             int itemPrice = (clazz.getSalePrice() != null) ? clazz.getSalePrice() : clazz.getPrice();
-            int itemTotalPrice = itemPrice * itemReq.getQuantity();
+            long itemTotalPrice = (long) itemPrice * itemReq.getQuantity();
             calculatedTotalAmount += itemTotalPrice;
+            // int 범위를 넘으면 금액이 잘려 싸게 결제될 수 있어서 저장 전에 막음
+            if (calculatedTotalAmount > Integer.MAX_VALUE) {
+                throw new InvalidStateException("결제할 수 있는 금액을 넘었습니다.");
+            }
 
             OrderItem orderItem = new OrderItem();
             orderItem.setOrder(order);
@@ -175,16 +185,21 @@ public class PaymentService {
             orderItem.setClassTitle(clazz.getTitle());
             orderItem.setPrice(itemPrice);
             orderItem.setQuantity(itemReq.getQuantity());
-            orderItem.setFinalItemPrice(itemTotalPrice);
+            orderItem.setFinalItemPrice((int) itemTotalPrice);
             orderItem.setStatus(OrderItemStatus.PENDING);
 
             orderItemsToSave.add(orderItem);
         }
 
-        // 최종 결제 금액(포인트 차감 후 최소 0원) 계산 및 Order / OrderItem / Payment(READY) 일괄 저장
-        int finalAmount = Math.max(0, calculatedTotalAmount - (request.getUsePoint() != null ? request.getUsePoint() : 0));
+        // 포인트 기능 개발 전까지는 사용 금지 (잔액 확인, 차감 로직이 없어 결제 금액 조작 가능)
+        if (request.getUsePoint() != null && request.getUsePoint() != 0) {
+            throw new InvalidStateException("포인트 사용은 아직 지원하지 않습니다.");
+        }
 
-        order.setTotalAmount(calculatedTotalAmount);
+        // 최종 결제 금액(포인트 차감 후 최소 0원) 계산 및 Order / OrderItem / Payment(READY) 일괄 저장
+        int finalAmount = Math.max(0, (int) calculatedTotalAmount - (request.getUsePoint() != null ? request.getUsePoint() : 0));
+
+        order.setTotalAmount((int) calculatedTotalAmount);
         order.setCouponDiscount(0);
         order.setPointUsed(request.getUsePoint() != null ? request.getUsePoint() : 0);
         order.setFinalAmount(finalAmount);
@@ -411,6 +426,8 @@ public class PaymentService {
             }
 
             // 1. 오프라인 클래스 정원 비관적 락 재검증
+            // 한 주문에 같은 일정이 여러 번 들어 있으면, 인원을 모두 더해서 정원을 넘는지 확인
+            Map<Integer, Integer> addedBySchedule = new HashMap<>();
             for (OrderItem item : orderItems) {
                 if (item.getSchedule() != null) {
                     Integer scheduleId = item.getSchedule().getScheduleId();
@@ -419,7 +436,9 @@ public class PaymentService {
                     lockedSchedules.put(scheduleId, schedule);
 
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
-                    if (currentReserved + item.getQuantity() > schedule.getCapacity()) {
+                    int added = addedBySchedule.getOrDefault(scheduleId, 0) + item.getQuantity();
+                    addedBySchedule.put(scheduleId, added);
+                    if (currentReserved + added > schedule.getCapacity()) {
                         // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
                         log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
                         boolean isCancelDone = tryAutoCancelTossPayment(

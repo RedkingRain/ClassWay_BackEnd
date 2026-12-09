@@ -1,6 +1,8 @@
 package com.greenproject.classway.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -19,7 +21,8 @@ public class PaymentDto {
     @AllArgsConstructor
     public static class ReadyRequest {
         @NotEmpty(message = "주문 상품 목록이 비어 있습니다.")
-        private List<ItemRequest> items;
+        @Valid
+        private List<@NotNull(message = "주문 상품 항목이 비어 있습니다.") ItemRequest> items;
 
         private Integer userCouponId;
         private Integer usePoint = 0;
@@ -36,6 +39,7 @@ public class PaymentDto {
         private Integer scheduleId; // 오프라인인 경우 필수
 
         @NotNull(message = "수량은 필수입니다.")
+        @Min(value = 1, message = "수량은 1 이상이어야 합니다.")
         private Integer quantity;
 
         private Integer price;
