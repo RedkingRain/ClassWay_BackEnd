@@ -48,6 +48,7 @@ public class AuthService {
     // 수강생 회원가입
     @Transactional
     public void signupStudent(SignupStudentRequest signupStudentRequest) {
+        checkSignupEmailCode(signupStudentRequest.getEmail(), signupStudentRequest.getEmail_code());
 
         // 이메일이 사용 중인지 확인
         if (userRepository.existsByEmail(signupStudentRequest.getEmail())) {
@@ -90,6 +91,7 @@ public class AuthService {
     // 강사 회원가입
     @Transactional
     public void signupTutor(SignupTutorRequest signupTutorRequest) {
+        checkSignupEmailCode(signupTutorRequest.getEmail(), signupTutorRequest.getEmail_code());
 
         // 이메일이 사용 중인지 확인
         if (userRepository.existsByEmail(signupTutorRequest.getEmail())) {
@@ -166,6 +168,21 @@ public class AuthService {
 
             tutorsCareerFileRepository.save(tutorsCareerFile);
         }
+    }
+
+    // 가입 API를 바로 불러 남의 이메일로 가입하지 못하게 인증번호를 다시 확인, 가입 폼 작성 시간을 생각해 발송 후 10분까지 인정
+    private void checkSignupEmailCode(String email, String code) {
+        EmailVerification verification = emailVerificationRepository.findTopByEmailOrderByIdDesc(email)
+                .orElseThrow(() -> new InvalidStateException("이메일 인증을 다시 진행해 주세요."));
+
+        if (verification.getCreatedAt().plusMinutes(10).isBefore(LocalDateTime.now())) {
+            throw new InvalidStateException("이메일 인증을 다시 진행해 주세요.");
+        }
+        if (!verification.getCode().equals(code)) {
+            throw new InvalidStateException("이메일 인증을 다시 진행해 주세요.");
+        }
+
+        emailVerificationRepository.delete(verification);
     }
 
     // 로그인

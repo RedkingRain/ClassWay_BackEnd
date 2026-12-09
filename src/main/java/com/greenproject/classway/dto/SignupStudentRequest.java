@@ -22,6 +22,9 @@ public class SignupStudentRequest {
     @Size(max = 100)
     private String email;               // 이메일 (로그인 아이디)
 
+    @NotBlank(message = "이메일 인증을 완료해 주세요.")
+    private String email_code;          // 이메일 인증번호 (가입 때 서버가 다시 확인)
+
     @NotBlank
     @Size(max = 20)
     private String password;            // 비밀번호 해시 (소셜 가입자는 비어 있음)
