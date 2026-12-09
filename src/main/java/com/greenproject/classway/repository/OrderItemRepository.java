@@ -15,6 +15,8 @@ import java.util.List;
 
 @Repository
 public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
+    boolean existsBySchedule_ScheduleId(Integer scheduleId);
+
     interface UpcomingReservationCount {
         Integer getClassId();
         Long getReservationCount();
@@ -45,6 +47,7 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
             ORDER BY oi.orderItemId
             """)
     List<OrderItem> findPaidStoppedItems(@Param("classId") Integer classId);
+
     void deleteByOrderIn(List<Order> orders);
     List<OrderItem> findByOrder(Order order);
 

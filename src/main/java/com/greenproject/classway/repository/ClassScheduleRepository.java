@@ -13,6 +13,10 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ClassScheduleRepository extends JpaRepository<ClassSchedule, Integer> {
+    List<ClassSchedule> findByClazz_ClassIdOrderByStartAtAsc(Integer classId);
+
+    List<ClassSchedule> findByStatusInAndStartAtBefore(List<ScheduleStatus> statuses, LocalDateTime now);
+
     // 오프라인 최대 정원 = 정원이 가장 큰 일정 1개
     Optional<ClassSchedule> findTopByClazz_ClassIdOrderByCapacityDesc(Integer classId);
 
