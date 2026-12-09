@@ -10,6 +10,7 @@ import com.greenproject.classway.repository.AdminMemberRepository;
 import com.greenproject.classway.repository.RefreshTokenRepository;
 import com.greenproject.classway.repository.ReservationRepository;
 import com.greenproject.classway.repository.UserRepository;
+import com.greenproject.classway.service.file.FileStorageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -37,7 +38,7 @@ class UserWithdrawalTest {
     private final AdminMemberRepository members = mock(AdminMemberRepository.class);
     private final ReservationRepository reservations = mock(ReservationRepository.class);
     private final RefreshTokenRepository tokens = mock(RefreshTokenRepository.class);
-    private final UserService service = new UserService(users, members, reservations, tokens);
+    private final UserService service = new UserService(users, mock(FileStorageService.class), members, reservations, tokens);
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }

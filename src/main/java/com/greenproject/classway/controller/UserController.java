@@ -12,6 +12,11 @@ import com.greenproject.classway.dto.ReviewWriteRequest;
 import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.web.multipart.MultipartFile;
 import com.greenproject.classway.service.WishService;
 import com.greenproject.classway.service.ClassQnaService;
 import com.greenproject.classway.dto.MyWishResponse;
@@ -116,6 +121,24 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    @GetMapping("/profile-image")
+    public ResponseEntity<Resource> getProfileImage() {
+        Resource image = userService.getProfileImage();
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaTypeFactory.getMediaType(image.getFilename()).orElse(MediaType.APPLICATION_OCTET_STREAM)).body(image);
+    }
+
+    @PostMapping(value = "/profile-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Void>> updateProfileImage(@RequestPart("image") MultipartFile image) {
+        userService.updateProfileImage(image, 5L * 1024 * 1024);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @DeleteMapping("/profile-image")
+    public ResponseEntity<ApiResponse<Void>> deleteProfileImage() {
+        userService.deleteProfileImage();
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
     // ==================================================
     // 회원 정보 조회 (MY-001)
     // ==================================================
