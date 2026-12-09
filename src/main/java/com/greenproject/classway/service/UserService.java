@@ -10,6 +10,14 @@ import com.greenproject.classway.service.file.FileStorageService;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
+import com.greenproject.classway.repository.AdminMemberRepository;
+import com.greenproject.classway.repository.ReservationRepository;
+import com.greenproject.classway.repository.RefreshTokenRepository;
+import com.greenproject.classway.global.UserState;
+import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.global.ClassStatus;
+import com.greenproject.classway.global.OrderStatus;
+import com.greenproject.classway.dto.WithdrawalEligibilityResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.greenproject.classway.dto.AlarmSettingResponse;
 import com.greenproject.classway.dto.AlarmSettingUpdateRequest;
 import com.greenproject.classway.exceptions.InvalidStateException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * 마이페이지 기능의 실제 처리(비즈니스 로직)를 담당하는 클래스
@@ -29,6 +39,9 @@ public class UserService {
 
     private final UserRepository userRepository;    // users 테이블 조회·수정용
     private final FileStorageService fileStorageService;
+    private final AdminMemberRepository adminMemberRepository;
+    private final ReservationRepository reservationRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     /**
      * S3 전환 시 프로필 이미지 저장·조회 계약을 함께 확인한다.
@@ -59,6 +72,52 @@ public class UserService {
     @Transactional
     public void deleteProfileImage() {
         findLoginUser().setProfileImage(null);
+    }
+
+    @Transactional(readOnly = true)
+    public WithdrawalEligibilityResponse getWithdrawalEligibility() {
+        User user = findLoginUser();
+        boolean hasUpcomingOfflineReservations = hasUpcomingOfflineReservations(user.getId());
+        String reason = withdrawalBlockReason(user, hasUpcomingOfflineReservations);
+        return new WithdrawalEligibilityResponse(reason == null, reason, hasUpcomingOfflineReservations);
+    }
+
+    @Transactional
+    public void withdraw() {
+        User user = userRepository.findByEmailForUpdate(SecurityContextHolder.getContext().getAuthentication().getName())
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 계정입니다."));
+        if (user.getStatus() != UserState.ACTIVE) {
+            throw new InvalidStateException("탈퇴할 수 없는 계정입니다.");
+        }
+        String reason = withdrawalBlockReason(user);
+        if (reason != null) throw new ResourceConflictException(reason);
+        user.setStatus(UserState.WITHDRAWN);
+        user.setWithdrawnAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")));
+        user.setPointBalance(0);
+        refreshTokenRepository.deleteAll(refreshTokenRepository.findByUserId(user.getId()));
+    }
+
+    private boolean hasUpcomingOfflineReservations(Integer userId) {
+        return reservationRepository.countUpcomingOfflineReservations(userId, LocalDateTime.now(ZoneId.of("Asia/Seoul"))) > 0;
+    }
+
+    private String withdrawalBlockReason(User user) {
+        return withdrawalBlockReason(user, hasUpcomingOfflineReservations(user.getId()));
+    }
+
+    private String withdrawalBlockReason(User user, boolean hasUpcomingOfflineReservations) {
+        Integer userId = user.getId();
+        if (hasUpcomingOfflineReservations) {
+            return "진행되지 않은 오프라인 예약이 있습니다. 예약을 취소한 후 탈퇴할 수 있습니다.";
+        }
+        if (user.getRole() == UserRole.TUTOR
+                && adminMemberRepository.countTutorClassesByStatus(userId, ClassStatus.PUBLISHED) > 0) {
+            return "공개 중인 클래스가 있는 강사의 계정은 삭제할 수 없습니다. 클래스 운영을 먼저 정리해 주세요.";
+        }
+        if (adminMemberRepository.countOrdersByStatus(userId, OrderStatus.PENDING) > 0) {
+            return "결제 대기 중인 주문이 있어 계정을 삭제할 수 없습니다.";
+        }
+        return null;
     }
 
 
