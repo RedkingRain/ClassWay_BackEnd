@@ -14,12 +14,24 @@ import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
 
 import java.util.List;
+import java.math.BigDecimal;
 import java.util.Optional;
 
 public interface ClassEntityRepository extends JpaRepository<ClassEntity, Integer> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM ClassEntity c WHERE c.classId = :classId")
+    Optional<ClassEntity> findByIdForReviewUpdate(@Param("classId") Integer classId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM ClassEntity c WHERE c.classId = :classId")
     Optional<ClassEntity> findByIdWithLock(@Param("classId") Integer classId);
+
+    @Modifying
+    @Query("UPDATE ClassEntity c SET c.reviewCount = :count, c.avgRating = :average WHERE c.classId = :classId")
+    int updateReviewStats(@Param("classId") Integer classId,
+                          @Param("count") Integer count,
+                          @Param("average") BigDecimal average);
+
     // 번호 + 상태로 클래스 찾기 → 상세는 PUBLISHED(공개)만 보여줌
     Optional<ClassEntity> findByClassIdAndStatus(Integer classId, ClassStatus status);
 

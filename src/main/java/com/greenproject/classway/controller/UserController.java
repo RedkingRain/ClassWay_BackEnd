@@ -4,7 +4,12 @@ import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
 import com.greenproject.classway.dto.MyReservationResponse;
+import com.greenproject.classway.dto.MyReviewResponse;
+import com.greenproject.classway.dto.ReviewDeleteRequest;
+import com.greenproject.classway.dto.ReviewWriteContextResponse;
+import com.greenproject.classway.dto.ReviewWriteRequest;
 import com.greenproject.classway.service.ReservationService;
+import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,6 +35,36 @@ public class UserController {
 
     private final UserService userService;   // 실제 처리는 Service에게 맡김
     private final ReservationService reservationService;
+    private final ReviewService reviewService;
+
+    @Operation(summary = "내 후기 목록 조회")
+    @GetMapping("/reviews")
+    public ResponseEntity<ApiResponse<Page<MyReviewResponse>>> getMyReviews(
+            @PageableDefault(size = 10) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(reviewService.getMyReviews(pageable)));
+    }
+
+    @Operation(summary = "후기 작성 화면 정보 조회")
+    @GetMapping("/reservations/{reservationId}/review")
+    public ResponseEntity<ApiResponse<ReviewWriteContextResponse>> getReviewWriteContext(
+            @PathVariable Integer reservationId) {
+        return ResponseEntity.ok(ApiResponse.ok(reviewService.getWriteContext(reservationId)));
+    }
+
+    @Operation(summary = "내 예약 후기 작성")
+    @PostMapping("/reservations/{reservationId}/review")
+    public ResponseEntity<ApiResponse<Void>> writeReview(@PathVariable Integer reservationId,
+            @RequestBody ReviewWriteRequest request) {
+        reviewService.writeReview(reservationId, request);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "선택한 내 후기 삭제")
+    @DeleteMapping("/reviews")
+    public ResponseEntity<ApiResponse<Void>> deleteMyReviews(@Valid @RequestBody ReviewDeleteRequest request) {
+        reviewService.deleteMyReviews(request.reviewIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     // ==================================================
     // 회원 정보 조회 (MY-001)
