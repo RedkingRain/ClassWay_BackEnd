@@ -5,6 +5,7 @@ import com.greenproject.classway.entity.*;
 import com.greenproject.classway.exceptions.*;
 import com.greenproject.classway.global.FileStatus;
 import com.greenproject.classway.global.UserProvider;
+import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.*;
 import com.greenproject.classway.security.JwtTokenProvider;
@@ -76,7 +77,8 @@ public class AuthService {
             user.setProfileImage(path);
         }
 
-        user.setRole(signupStudentRequest.getRole());
+        // 역할은 요청 값이 아니라 가입 종류로 서버가 정함 (ADMIN 가입 방지)
+        user.setRole(UserRole.STUDENT);
         user.setClassContentAlarm(signupStudentRequest.getClass_content_alarm());
         user.setQnaAlarm(signupStudentRequest.getQna_alarm());
         user.setOfflineClassAlarm(signupStudentRequest.getOffline_class_alarm());
@@ -117,7 +119,8 @@ public class AuthService {
             user.setProfileImage(path);
         }
 
-        user.setRole(signupTutorRequest.getRole());
+        // 역할은 요청 값이 아니라 가입 종류로 서버가 정함 (ADMIN 가입 방지)
+        user.setRole(UserRole.TUTOR);
         user.setClassContentAlarm(signupTutorRequest.getClass_content_alarm());
         user.setQnaAlarm(signupTutorRequest.getQna_alarm());
         user.setOfflineClassAlarm(signupTutorRequest.getOffline_class_alarm());
