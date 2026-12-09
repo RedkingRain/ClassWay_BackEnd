@@ -6,6 +6,8 @@ import com.greenproject.classway.global.TutorApprovalStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,6 +17,14 @@ import java.util.Optional;
 
 public interface TutorRepository extends JpaRepository<Tutor, Integer> {
     Optional<Tutor> findByUserId(Integer userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM Tutor t WHERE t.user.id = :userId")
+    Optional<Tutor> findByUserIdForUpdate(@Param("userId") Integer userId);
+
+    @Modifying
+    @Query(value = "UPDATE tutors SET applied_at = :appliedAt WHERE tutor_id = :tutorId", nativeQuery = true)
+    int updateAppliedAt(@Param("tutorId") Integer tutorId, @Param("appliedAt") LocalDateTime appliedAt);
 
     // 로그인 이메일로 강사 정보 조회
     Optional<Tutor> findByUser_Email(String email);

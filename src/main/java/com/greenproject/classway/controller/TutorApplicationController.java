@@ -2,11 +2,18 @@ package com.greenproject.classway.controller;
 
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.TutorApplicationStatusResponse;
+import com.greenproject.classway.dto.TutorReapplicationContextResponse;
 import com.greenproject.classway.entity.Tutor;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.repository.TutorRepository;
 import com.greenproject.classway.repository.TutorsCareerFileRepository;
 import com.greenproject.classway.repository.UserRepository;
+import com.greenproject.classway.service.TutorReapplicationService;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.multipart.MultipartFile;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,8 +27,23 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TutorApplicationController {
     private final UserRepository userRepository;
+    private final TutorReapplicationService reapplicationService;
     private final TutorRepository tutorRepository;
     private final TutorsCareerFileRepository careerFileRepository;
+
+    @GetMapping("/reapply")
+    public ResponseEntity<ApiResponse<TutorReapplicationContextResponse>> getReapplicationContext() {
+        return ResponseEntity.ok(ApiResponse.ok(reapplicationService.getContext()));
+    }
+
+    @PatchMapping(value = "/reapply", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Void>> reapply(
+            @RequestParam(defaultValue = "") String career,
+            @RequestParam(required = false) List<Integer> retainedFileIds,
+            @RequestParam(required = false) List<MultipartFile> documentFiles) {
+        reapplicationService.reapply(career, retainedFileIds, documentFiles);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     @GetMapping
     @Transactional(readOnly = true)
