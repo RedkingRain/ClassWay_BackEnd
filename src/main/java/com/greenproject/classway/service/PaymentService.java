@@ -153,7 +153,7 @@ public class PaymentService {
                         .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
 
                 if (schedule.getStatus() != ScheduleStatus.OPEN
-                        || !schedule.getStartAt().isAfter(LocalDateTime.now())) {
+                        || !schedule.getStartAt().isAfter(LocalDateTime.now(KST))) {
                     throw new InvalidStateException("구매할 수 없는 클래스가 존재합니다.");
                 }
 
@@ -422,7 +422,7 @@ public class PaymentService {
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
                     if (schedule.getStatus() == ScheduleStatus.CANCELED
                             || schedule.getStatus() == ScheduleStatus.DONE
-                            || !schedule.getStartAt().isAfter(LocalDateTime.now())
+                            || !schedule.getStartAt().isAfter(LocalDateTime.now(KST))
                             || currentReserved + item.getQuantity() > schedule.getCapacity()) {
                         // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
                         log.error("[PaymentConfirm] 예약 불가 회차 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
