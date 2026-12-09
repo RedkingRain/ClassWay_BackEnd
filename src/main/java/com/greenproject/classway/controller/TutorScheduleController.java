@@ -57,6 +57,14 @@ public class TutorScheduleController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    @PostMapping("/{scheduleId}/cancel")
+    public ResponseEntity<ApiResponse<Void>> cancelSchedule(
+            @PathVariable Integer classId, @PathVariable Integer scheduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        scheduleService.cancelSchedule(classId, scheduleId, email(userDetails));
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
     private String email(UserDetails userDetails) {
         return userDetails != null ? userDetails.getUsername() : null;
     }

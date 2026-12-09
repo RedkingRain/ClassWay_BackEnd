@@ -12,15 +12,18 @@ import com.greenproject.classway.repository.ClassEntityRepository;
 import com.greenproject.classway.repository.ClassScheduleRepository;
 import com.greenproject.classway.repository.OrderItemRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,20 +33,42 @@ class TutorScheduleServiceTest {
     private final TutorClassService classService = mock(TutorClassService.class);
     private final ClassEntityRepository classes = mock(ClassEntityRepository.class);
     private final ClassScheduleRepository schedules = mock(ClassScheduleRepository.class);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final TutorScheduleService service = new TutorScheduleService(classService, classes, schedules,
-            mock(OrderItemRepository.class));
+            mock(OrderItemRepository.class), events);
+
+    @Test
+    void cancellationOnClassDayIsRejectedEvenBeforeStart() {
+        ClassSchedule schedule = schedule(LocalDate.now(ZoneId.of("Asia/Seoul")).atTime(23, 0));
+        prepare(schedule);
+
+        assertThrows(InvalidStateException.class, () -> service.cancelSchedule(7, 12, "tutor@example.com"));
+        assertEquals(ScheduleStatus.OPEN, schedule.getStatus());
+        verify(events, never()).publishEvent(any());
+    }
+
+    @Test
+    void futureCancellationPublishesRefundEvent() {
+        ClassSchedule schedule = schedule(LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(1).atTime(14, 0));
+        prepare(schedule);
+
+        service.cancelSchedule(7, 12, "tutor@example.com");
+
+        assertEquals(ScheduleStatus.CANCELED, schedule.getStatus());
+        verify(events).publishEvent(new TutorScheduleCanceledEvent(12));
+    }
 
     @Test
     void duplicateBatchActionsAreRejectedBeforeAnyScheduleChanges() {
-        ClassSchedule schedule = schedule(LocalDate.now().plusDays(1).atTime(14, 0));
+        ClassSchedule schedule = schedule(LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(1).atTime(14, 0));
         prepare(schedule);
         TutorScheduleSaveRequest request = new TutorScheduleSaveRequest(List.of(),
-                List.of(new TutorScheduleSaveRequest.CapacityChange(12, 20),
-                        new TutorScheduleSaveRequest.CapacityChange(12, 30)), List.of());
+                List.of(new TutorScheduleSaveRequest.CapacityChange(12, 20)), List.of(12), List.of());
 
         assertThrows(InvalidStateException.class, () -> service.saveChanges(7, "tutor@example.com", request));
 
         assertEquals(ScheduleStatus.OPEN, schedule.getStatus());
+        verify(events, never()).publishEvent(any());
         verify(schedules, never()).flush();
     }
 

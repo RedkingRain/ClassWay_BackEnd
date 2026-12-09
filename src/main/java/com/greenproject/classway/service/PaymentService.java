@@ -152,7 +152,8 @@ public class PaymentService {
                 schedule = classScheduleRepository.findById(itemReq.getScheduleId())
                         .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
 
-                if (schedule.getStatus() != ScheduleStatus.OPEN) {
+                if (schedule.getStatus() != ScheduleStatus.OPEN
+                        || !schedule.getStartAt().isAfter(LocalDateTime.now())) {
                     throw new InvalidStateException("구매할 수 없는 클래스가 존재합니다.");
                 }
 
@@ -419,11 +420,14 @@ public class PaymentService {
                     lockedSchedules.put(scheduleId, schedule);
 
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
-                    if (currentReserved + item.getQuantity() > schedule.getCapacity()) {
+                    if (schedule.getStatus() == ScheduleStatus.CANCELED
+                            || schedule.getStatus() == ScheduleStatus.DONE
+                            || !schedule.getStartAt().isAfter(LocalDateTime.now())
+                            || currentReserved + item.getQuantity() > schedule.getCapacity()) {
                         // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
-                        log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
+                        log.error("[PaymentConfirm] 예약 불가 회차 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
                         boolean isCancelDone = tryAutoCancelTossPayment(
-                                paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", 2
+                                paymentKey, "회차 취소 또는 정원 초과로 인한 예약 확정 실패 자동 환불", 2
                         );
 
                         // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
@@ -451,7 +455,7 @@ public class PaymentService {
                                 .amount(lockedOrder.getFinalAmount())
                                 .status("RESERVATION_FAILED")
                                 .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
-                                .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
+                                .message("결제는 승인되었지만 회차 취소 또는 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
                                 .build();
                     }
                 }
@@ -677,6 +681,13 @@ public class PaymentService {
     @Transactional
     public RefundResponse refundOrderForAdmin(OrderItem item) {
         RefundRequest request = new RefundRequest(item.getOrder().getOrderNo(), "클래스 판매 중지에 따른 전액 환불");
+        request.setOrder_item_id(item.getOrderItemId());
+        return refundOrderInternal(request, true);
+    }
+
+    @Transactional
+    public RefundResponse refundOrderForTutorCanceledSchedule(OrderItem item) {
+        RefundRequest request = new RefundRequest(item.getOrder().getOrderNo(), "강사 회차 취소에 따른 전액 환불");
         request.setOrder_item_id(item.getOrderItemId());
         return refundOrderInternal(request, true);
     }
