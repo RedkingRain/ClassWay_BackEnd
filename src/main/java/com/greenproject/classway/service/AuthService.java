@@ -273,6 +273,37 @@ public class AuthService {
         accessTokenBlackListRepository.save(accessTokenBlackList);
     }
 
+    @Transactional
+    public void changePassword(PasswordChangeRequest request, String accessToken) {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        User user = userRepository.findByEmailForUpdate(email)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 계정입니다."));
+        if (user.getStatus() != UserState.ACTIVE || user.getProvider() != UserProvider.LOCAL) {
+            throw new InvalidStateException("비밀번호를 변경할 수 없는 계정입니다.");
+        }
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new InvalidStateException("현재 비밀번호가 올바르지 않습니다.");
+        }
+        if (!request.newPassword().equals(request.confirmPassword())) {
+            throw new InvalidStateException("새 비밀번호가 일치하지 않습니다.");
+        }
+        String newPassword = request.newPassword();
+        long letters = newPassword.chars().filter(ch -> ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z').count();
+        long digits = newPassword.chars().filter(ch -> ch >= '0' && ch <= '9').count();
+        long special = newPassword.chars().filter(ch -> !(ch >= 'a' && ch <= 'z'
+                || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') && !Character.isWhitespace(ch)).count();
+        if (newPassword.length() < 12 || newPassword.length() > 20 || newPassword.chars().anyMatch(Character::isWhitespace)
+                || letters < 8 || letters > 12 || digits < 2 || digits > 4 || special < 1) {
+            throw new InvalidStateException("비밀번호 규칙을 확인해 주세요.");
+        }
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+            throw new InvalidStateException("기존 비밀번호와 동일한 비밀번호로 변경할 수 없습니다.");
+        }
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        logout(accessToken);
+    }
+
     // 엑세스 토큰 재발급
     @Transactional(readOnly = true)
     public RefreshResponse refresh(String userRefreshToken) {
@@ -347,12 +378,6 @@ public class AuthService {
     // 회원 정보 수정
     @Transactional
     public void updateUserInfo() {
-
-    }
-
-    // 회원 탈퇴
-    @Transactional
-    public void deleteUser() {
 
     }
 

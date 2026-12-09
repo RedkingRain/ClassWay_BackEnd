@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
+import java.util.List;
 
 public interface ClassQnaRepository extends JpaRepository<ClassQna, Integer> {
     @EntityGraph(attributePaths = {"clazz", "user", "lecture"})
@@ -44,6 +45,14 @@ public interface ClassQnaRepository extends JpaRepository<ClassQna, Integer> {
             """)
     java.util.Optional<ClassQna> findTutorQnaForUpdate(@Param("qnaId") Integer qnaId,
                                                         @Param("tutorId") Integer tutorId);
+
+    @EntityGraph(attributePaths = {"clazz"})
+    @Query(value = "SELECT q FROM ClassQna q WHERE q.user.id = :userId AND q.lecture IS NULL AND q.isDeleted = false ORDER BY q.createdAt DESC, q.qnaId DESC",
+            countQuery = "SELECT COUNT(q) FROM ClassQna q WHERE q.user.id = :userId AND q.lecture IS NULL AND q.isDeleted = false")
+    Page<ClassQna> findMyClassQnas(@Param("userId") Integer userId, Pageable pageable);
+
+    @Query("SELECT q FROM ClassQna q WHERE q.qnaId IN :ids")
+    List<ClassQna> findAllForMyDelete(@Param("ids") List<Integer> ids);
 
     // 클래스 상세 Q&A 목록 : 삭제 안 된 문의만 최신순
     // @EntityGraph: 작성자(users)를 같이 꺼내서 문의마다 작성자를 따로 조회하는 N+1 방지

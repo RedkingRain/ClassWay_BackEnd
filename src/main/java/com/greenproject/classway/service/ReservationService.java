@@ -98,10 +98,8 @@ public class ReservationService {
                 && paymentService.evaluateRefundPolicy(orderItem, payment, r).refundable();
 
         boolean hasReview = reviewedIds.contains(r.getReservationId());
-        LocalDate reviewAvailableDate = resolveReviewAvailableDate(clazz, r.getSchedule(), paidAt);
-        boolean reviewAvailable = !hasReview
-                && reviewAvailableDate != null
-                && !today.isBefore(reviewAvailableDate);
+        LocalDate reviewAvailableDate = ReviewPolicy.availableDate(r, payment);
+        boolean reviewAvailable = ReviewPolicy.canWrite(r, payment, hasReview, today);
 
         return MyReservationResponse.builder()
                 .reservationId(r.getReservationId())
@@ -135,13 +133,6 @@ public class ReservationService {
         }
         ClassSchedule schedule = r.getSchedule();
         return (schedule != null && now.isBefore(schedule.getStartAt())) ? "READY" : "COMPLETED";
-    }
-
-    private LocalDate resolveReviewAvailableDate(ClassEntity clazz, ClassSchedule schedule, LocalDateTime paidAt) {
-        if (clazz.getClassType() == ClassType.ONLINE) {
-            return paidAt != null ? paidAt.toLocalDate().plusDays(10) : null;
-        }
-        return schedule != null ? schedule.getStartAt().toLocalDate().plusDays(1) : null;
     }
 
     private String normalizeFilter(String statusFilter) {

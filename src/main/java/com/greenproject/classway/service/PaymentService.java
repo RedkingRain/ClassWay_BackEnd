@@ -93,8 +93,12 @@ public class PaymentService {
     @Transactional
     public ReadyResponse readyOrder(ReadyRequest request) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        User user = userRepository.findByEmail(email)
+        // 탈퇴와 같은 회원 행을 먼저 잠가, 탈퇴 검사 중 새 결제 대기 주문이 생기지 않게 한다.
+        User user = userRepository.findByEmailForUpdate(email)
                 .orElseThrow(() -> new ResourceNotFoundException("사용자를 찾을 수 없습니다."));
+        if (user.getStatus() != UserState.ACTIVE) {
+            throw new InvalidStateException("사용할 수 없는 계정입니다.");
+        }
 
         // 이전 PENDING 주문 정리 (단, IN_PROGRESS 토스 지연 건은 삭제 제외)
         List<Order> existingPendingOrders = orderRepository.findByUserAndStatus(user, OrderStatus.PENDING);

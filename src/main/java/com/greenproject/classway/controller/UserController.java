@@ -3,14 +3,26 @@ package com.greenproject.classway.controller;
 import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.MyProfileResponse;
 import com.greenproject.classway.dto.MyProfileUpdateRequest;
+import com.greenproject.classway.dto.WithdrawalEligibilityResponse;
 import com.greenproject.classway.dto.MyReservationResponse;
+import com.greenproject.classway.dto.MyReviewResponse;
+import com.greenproject.classway.dto.ReviewDeleteRequest;
+import com.greenproject.classway.dto.ReviewWriteContextResponse;
+import com.greenproject.classway.dto.ReviewWriteRequest;
 import com.greenproject.classway.service.ReservationService;
+import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.MediaTypeFactory;
 import org.springframework.web.multipart.MultipartFile;
+import com.greenproject.classway.service.WishService;
+import com.greenproject.classway.service.ClassQnaService;
+import com.greenproject.classway.dto.MyWishResponse;
+import com.greenproject.classway.dto.WishDeleteRequest;
+import com.greenproject.classway.dto.MyClassQnaResponse;
+import com.greenproject.classway.dto.ClassQnaDeleteRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -35,6 +47,79 @@ public class UserController {
 
     private final UserService userService;   // 실제 처리는 Service에게 맡김
     private final ReservationService reservationService;
+    private final ReviewService reviewService;
+    private final WishService wishService;
+    private final ClassQnaService classQnaService;
+
+    @Operation(summary = "내 클래스 문의 목록 조회")
+    @GetMapping("/qnas")
+    public ResponseEntity<ApiResponse<Page<MyClassQnaResponse>>> getMyQnas(
+            @PageableDefault(size = 10) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(classQnaService.getMyQnas(pageable)));
+    }
+
+    @Operation(summary = "선택한 내 클래스 문의 삭제")
+    @DeleteMapping("/qnas")
+    public ResponseEntity<ApiResponse<Void>> deleteMyQnas(@Valid @RequestBody ClassQnaDeleteRequest request) {
+        classQnaService.deleteMyQnas(request.qnaIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "내 찜 목록 조회")
+    @GetMapping("/wishes")
+    public ResponseEntity<ApiResponse<Page<MyWishResponse>>> getMyWishes(
+            @PageableDefault(size = 12) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(wishService.getMyWishes(pageable)));
+    }
+
+    @Operation(summary = "선택한 내 찜 해제")
+    @DeleteMapping("/wishes")
+    public ResponseEntity<ApiResponse<Void>> deleteMyWishes(@Valid @RequestBody WishDeleteRequest request) {
+        wishService.deleteMyWishes(request.classIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "내 후기 목록 조회")
+    @GetMapping("/reviews")
+    public ResponseEntity<ApiResponse<Page<MyReviewResponse>>> getMyReviews(
+            @PageableDefault(size = 10) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.ok(reviewService.getMyReviews(pageable)));
+    }
+
+    @Operation(summary = "후기 작성 화면 정보 조회")
+    @GetMapping("/reservations/{reservationId}/review")
+    public ResponseEntity<ApiResponse<ReviewWriteContextResponse>> getReviewWriteContext(
+            @PathVariable Integer reservationId) {
+        return ResponseEntity.ok(ApiResponse.ok(reviewService.getWriteContext(reservationId)));
+    }
+
+    @Operation(summary = "내 예약 후기 작성")
+    @PostMapping("/reservations/{reservationId}/review")
+    public ResponseEntity<ApiResponse<Void>> writeReview(@PathVariable Integer reservationId,
+            @RequestBody ReviewWriteRequest request) {
+        reviewService.writeReview(reservationId, request);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "선택한 내 후기 삭제")
+    @DeleteMapping("/reviews")
+    public ResponseEntity<ApiResponse<Void>> deleteMyReviews(@Valid @RequestBody ReviewDeleteRequest request) {
+        reviewService.deleteMyReviews(request.reviewIds());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "회원 탈퇴 가능 여부 조회")
+    @GetMapping("/withdraw")
+    public ResponseEntity<ApiResponse<WithdrawalEligibilityResponse>> getWithdrawEligibility() {
+        return ResponseEntity.ok(ApiResponse.ok(userService.getWithdrawalEligibility()));
+    }
+
+    @Operation(summary = "회원 탈퇴")
+    @DeleteMapping("/withdraw")
+    public ResponseEntity<ApiResponse<Void>> withdraw() {
+        userService.withdraw();
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
 
     @GetMapping("/profile-image")
     public ResponseEntity<Resource> getProfileImage() {
