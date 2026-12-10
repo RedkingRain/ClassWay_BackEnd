@@ -105,7 +105,7 @@ public class SecurityConfig {
         ));
 
         config.setAllowedMethods(List.of(
-                "GET", "POST", "PATCH", "DELETE"
+                "GET", "POST", "PUT", "PATCH", "DELETE"
         ));
 
         config.setAllowedHeaders(List.of("*"));

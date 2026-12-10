@@ -623,7 +623,7 @@ public class TutorClassService {
         return clazz;
     }
 
-    private void validateEditableClassStatus(ClassStatus status) {
+    void validateEditableClassStatus(ClassStatus status) {
         if (status == ClassStatus.PENDING) {
             throw new InvalidStateException("관리자 검토 대기(PENDING) 상태의 클래스는 수정할 수 없습니다.");
         }
