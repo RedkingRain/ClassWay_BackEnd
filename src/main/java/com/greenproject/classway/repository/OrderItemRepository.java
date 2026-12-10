@@ -48,6 +48,18 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
             """)
     List<OrderItem> findPaidStoppedItems(@Param("classId") Integer classId);
 
+    @Query("""
+            SELECT oi FROM OrderItem oi
+            JOIN FETCH oi.order o
+            JOIN FETCH o.user
+            JOIN FETCH oi.schedule s
+            WHERE oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
+              AND s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
+              AND oi.clazz.status <> com.greenproject.classway.global.ClassStatus.STOPPED
+              AND (:scheduleId IS NULL OR s.scheduleId = :scheduleId)
+            ORDER BY oi.orderItemId
+            """)
+    List<OrderItem> findPaidCanceledScheduleItems(@Param("scheduleId") Integer scheduleId);
     void deleteByOrderIn(List<Order> orders);
     List<OrderItem> findByOrder(Order order);
 
