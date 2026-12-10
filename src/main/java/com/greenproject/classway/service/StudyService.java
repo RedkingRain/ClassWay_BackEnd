@@ -21,6 +21,8 @@ import com.greenproject.classway.repository.ReservationRepository;
 import com.greenproject.classway.repository.StudyPostRepository;
 import com.greenproject.classway.repository.UserRepository;
 import lombok.AllArgsConstructor;
+import com.greenproject.classway.event.ClassContentCreatedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,6 +79,7 @@ public class StudyService {
     private final FileStorageService fileStorageService;
     private final ClassQnaRepository classQnaRepository;
     private final AlarmService alarmService;
+    private final ApplicationEventPublisher eventPublisher;
 
     // 수업이 끝난(COMPLETED) 수강생도 공지와 자료는 계속 볼 수 있게 함
     private static final List<ReservationStatus> STUDY_STATUSES =
@@ -267,7 +270,14 @@ public class StudyService {
             lecture.setChapterId(request.getChapterId());
             lecture.setSortOrder(lastOrder + 1);
         }
+        // 커리큘럼에서 만든 강의는 영상 주소가 비어 있어서, 비어 있었다면 이번이 첫 등록
+        boolean firstContent = lecture.getVideoUrl() == null;
         applyLectureRequest(lecture, request, safeContent);
+
+        if (firstContent) {
+            sendClassContentAlarm(findClass(classId), "새 강의가 등록되었습니다.",
+                    "/study/" + classId + "/" + lectureId);
+        }
     }
 
     @Transactional
@@ -297,9 +307,13 @@ public class StudyService {
         checkStudyAccess(clazz, loginUser);
 
         StudyPost post = findClassPost(classId, postId);
-        // 읽은 직후 강사가 지웠으면 0줄이 바뀜: 지워진 글을 보여주지 않음
-        if (studyPostRepository.increaseViewCount(postId) == 0) {
-            throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+        boolean isTutor = isClassTutor(clazz, loginUser);
+        // 조회수는 수강생이 읽은 횟수만 셈 (강사가 등록 직후 자기 글로 이동해도 올라가지 않게)
+        if (!isTutor && loginUser.getRole() != UserRole.ADMIN) {
+            // 읽은 직후 강사가 지웠으면 0줄이 바뀜: 지워진 글을 보여주지 않음
+            if (studyPostRepository.increaseViewCount(postId) == 0) {
+                throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+            }
         }
 
         List<StudyPostResponse.FileInfo> fileInfos = new ArrayList<>();
@@ -322,7 +336,7 @@ public class StudyService {
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
                 .viewCount(studyPostRepository.findViewCount(postId))
-                .isTutor(isClassTutor(clazz, loginUser))
+                .isTutor(isTutor)
                 .files(fileInfos)
                 .build();
     }
@@ -346,6 +360,10 @@ public class StudyService {
         studyPostRepository.save(post);
 
         savePostFiles(post, files);
+
+        String postName = post.getType() == StudyPostType.NOTICE ? "공지" : "자료";
+        sendClassContentAlarm(clazz, "새 " + postName + "가 등록되었습니다.",
+                "/study/" + classId + "/notice/" + post.getPostId());
         return post.getPostId();
     }
 
@@ -461,6 +479,16 @@ public class StudyService {
     private Lecture findClassLecture(Integer classId, Integer lectureId) {
         return lectureRepository.findClassLecture(classId, lectureId)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+    }
+
+    private void sendClassContentAlarm(ClassEntity clazz, String message, String linkUrl) {
+        List<Integer> receiverIds = reservationRepository.findClassContentAlarmUserIds(clazz.getClassId(), STUDY_STATUSES);
+        if (receiverIds.isEmpty()) {
+            return;
+        }
+        // 클래스명이 길어 100자에서 잘려도 알림 종류는 남도록 문구를 앞에 둠
+        String title = message + " [" + clazz.getTitle() + "]";
+        eventPublisher.publishEvent(new ClassContentCreatedEvent(clazz.getClassId(), receiverIds, title, linkUrl));
     }
 
     // 클래스 강사, 관리자, 수강생만 통과

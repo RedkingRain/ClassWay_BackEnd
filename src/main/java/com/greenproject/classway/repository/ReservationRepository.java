@@ -179,4 +179,32 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
             @Param("now") LocalDateTime now,
             Pageable pageable
     );
+
+    // 같은 클래스 예약이 여러 건이어도 회원당 한 번만 받도록 DISTINCT
+    @Query("""
+            SELECT DISTINCT r.user.id
+            FROM Reservation r
+            WHERE r.clazz.classId = :classId
+              AND r.status IN :statuses
+              AND r.user.classContentAlarm = true
+            """)
+    List<Integer> findClassContentAlarmUserIds(@Param("classId") Integer classId,
+                                               @Param("statuses") List<ReservationStatus> statuses);
+
+    // 알림 제목에 클래스 제목과 시작 시각을 써서 회원, 클래스, 일정을 같이 꺼냄 (N+1 방지)
+    @Query("""
+            SELECT r FROM Reservation r
+            JOIN FETCH r.user u
+            JOIN FETCH r.clazz c
+            JOIN FETCH r.schedule s
+            WHERE r.status = com.greenproject.classway.global.ReservationStatus.RESERVED
+              AND c.classType = com.greenproject.classway.global.ClassType.OFFLINE
+              AND s.status IN (com.greenproject.classway.global.ScheduleStatus.OPEN,
+                               com.greenproject.classway.global.ScheduleStatus.FULL)
+              AND s.startAt >= :from
+              AND s.startAt < :to
+              AND u.offlineClassAlarm = true
+            """)
+    List<Reservation> findOfflineClassAlarmTargets(@Param("from") LocalDateTime from,
+                                                   @Param("to") LocalDateTime to);
 }
