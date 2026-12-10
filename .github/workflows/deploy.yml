@@ -8,7 +8,12 @@ name: Deploy Backend to ECS
 on:
   push:
     branches: [ main ]              # main 브랜치에 반영될 때만 배포 실행
-
+    
+# 동일 브랜치 배포가 동시에 겹쳐 구버전이 최신 버전을 덮어쓰는 것을 방지 (순차 실행)
+concurrency:
+  group: deploy-backend-ecs
+  cancel-in-progress: false   # 배포 도중 강제 중단 방지 (앞선 배포 완료 후 최신 배포 순차 실행)
+  
 # 2. GitHub Actions 실행 권한 (OIDC 인증에 필수)
 permissions:
   id-token: write                   # GitHub이 AWS OIDC용 임시 신분증(JWT)을 발급받기 위해 필요
