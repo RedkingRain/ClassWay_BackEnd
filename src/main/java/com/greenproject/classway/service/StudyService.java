@@ -481,7 +481,8 @@ public class StudyService {
     // 같은 트랜잭션이라 알림 저장이 실패하면 강의 수정, 게시물 등록도 같이 취소됨
     private void sendClassContentAlarm(ClassEntity clazz, String message, String linkUrl) {
         List<User> receivers = reservationRepository.findClassContentAlarmUsers(clazz.getClassId(), STUDY_STATUSES);
-        String title = "[" + clazz.getTitle() + "] " + message;
+        // 클래스명이 길어 100자에서 잘려도 알림 종류는 남도록 문구를 앞에 둠
+        String title = message + " [" + clazz.getTitle() + "]";
         for (User receiver : receivers) {
             alarmService.send(receiver, AlarmType.CLASS, title, linkUrl);
         }

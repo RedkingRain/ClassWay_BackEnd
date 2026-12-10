@@ -14,6 +14,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 
 @Slf4j
@@ -33,8 +35,14 @@ public class OfflineClassAlarmScheduler {
         LocalDateTime from = LocalDate.now(SEOUL).plusDays(1).atStartOfDay();
         LocalDateTime to = from.plusDays(1);
         List<Reservation> reservations = reservationRepository.findOfflineClassAlarmTargets(from, to);
+        // 같은 회차를 두 번 예약해도 알림은 회차당 한 번
+        Set<String> sentKeys = new HashSet<>();
 
         for (Reservation reservation : reservations) {
+            String key = reservation.getUser().getId() + "-" + reservation.getSchedule().getScheduleId();
+            if (!sentKeys.add(key)) {
+                continue;
+            }
             // 클래스 제목이 길어 100자에서 잘려도 날짜와 시각은 남도록 앞에 둠
             String title = "내일 " + reservation.getSchedule().getStartAt().format(START_FORMAT)
                     + " [" + reservation.getClazz().getTitle() + "] 수업이 있습니다.";
