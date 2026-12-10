@@ -40,7 +40,7 @@ public class OfflineClassAlarmScheduler {
 
         for (Reservation reservation : reservations) {
             String key = reservation.getUser().getId() + "-" + reservation.getSchedule().getScheduleId();
-            if (!sentKeys.add(key)) {
+            if (sentKeys.contains(key)) {
                 continue;
             }
             // 클래스 제목이 길어 100자에서 잘려도 날짜와 시각은 남도록 앞에 둠
@@ -48,6 +48,8 @@ public class OfflineClassAlarmScheduler {
                     + " [" + reservation.getClazz().getTitle() + "] 수업이 있습니다.";
             try {
                 alarmService.send(reservation.getUser(), AlarmType.CLASS, title, "/my/classes");
+                // 보낸 뒤에 기록해야 실패하면 같은 회차의 다음 예약으로 한 번 더 시도함
+                sentKeys.add(key);
             } catch (Exception e) {
                 log.error("수업 하루 전 알림 실패 - reservationId={}", reservation.getReservationId(), e);
             }
