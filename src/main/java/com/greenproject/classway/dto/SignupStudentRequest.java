@@ -1,6 +1,5 @@
 package com.greenproject.classway.dto;
 
-import com.greenproject.classway.global.UserRole;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -39,9 +38,6 @@ public class SignupStudentRequest {
     private String nickname;	        // 사용자 활동명
 
     private List<MultipartFile> profile_image;	// 프로필 사진 주소
-
-    @NotNull
-    private UserRole role;	            //역할: STUDENT, TUTOR, ADMIN (강사는 승인 후 TUTOR)
 
     @NotNull
     private Boolean class_content_alarm;    // 클래스 신규 강의 컨텐츠 등록 알람 수신
