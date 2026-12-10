@@ -1,5 +1,6 @@
 package com.greenproject.classway.repository;
 
+import com.greenproject.classway.entity.User;
 import com.greenproject.classway.entity.OrderItem;
 import com.greenproject.classway.entity.Reservation;
 import com.greenproject.classway.global.ClassStatus;
@@ -179,4 +180,15 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
             @Param("now") LocalDateTime now,
             Pageable pageable
     );
+
+    // 같은 클래스 예약이 여러 건이어도 회원당 한 번만 받도록 DISTINCT
+    @Query("""
+            SELECT DISTINCT r.user
+            FROM Reservation r
+            WHERE r.clazz.classId = :classId
+              AND r.status IN :statuses
+              AND r.user.classContentAlarm = true
+            """)
+    List<User> findClassContentAlarmUsers(@Param("classId") Integer classId,
+                                          @Param("statuses") List<ReservationStatus> statuses);
 }

@@ -267,7 +267,14 @@ public class StudyService {
             lecture.setChapterId(request.getChapterId());
             lecture.setSortOrder(lastOrder + 1);
         }
+        // 커리큘럼에서 만든 강의는 영상 주소가 비어 있어서, 비어 있었다면 이번이 첫 등록
+        boolean firstContent = lecture.getVideoUrl() == null;
         applyLectureRequest(lecture, request, safeContent);
+
+        if (firstContent) {
+            sendClassContentAlarm(findClass(classId), "새 강의가 등록되었습니다.",
+                    "/study/" + classId + "/" + lectureId);
+        }
     }
 
     @Transactional
@@ -346,6 +353,10 @@ public class StudyService {
         studyPostRepository.save(post);
 
         savePostFiles(post, files);
+
+        String postName = post.getType() == StudyPostType.NOTICE ? "공지" : "자료";
+        sendClassContentAlarm(clazz, "새 " + postName + "가 등록되었습니다.",
+                "/study/" + classId + "/notice/" + post.getPostId());
         return post.getPostId();
     }
 
@@ -461,6 +472,15 @@ public class StudyService {
     private Lecture findClassLecture(Integer classId, Integer lectureId) {
         return lectureRepository.findClassLecture(classId, lectureId)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
+    }
+
+    // 같은 트랜잭션이라 알림 저장이 실패하면 강의 수정, 게시물 등록도 같이 취소됨
+    private void sendClassContentAlarm(ClassEntity clazz, String message, String linkUrl) {
+        List<User> receivers = reservationRepository.findClassContentAlarmUsers(clazz.getClassId(), STUDY_STATUSES);
+        String title = "[" + clazz.getTitle() + "] " + message;
+        for (User receiver : receivers) {
+            alarmService.send(receiver, AlarmType.CLASS, title, linkUrl);
+        }
     }
 
     // 클래스 강사, 관리자, 수강생만 통과
