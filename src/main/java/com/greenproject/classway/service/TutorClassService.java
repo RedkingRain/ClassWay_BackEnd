@@ -244,7 +244,7 @@ public class TutorClassService {
         validateCreateCurriculum(request.getChapters(), request.getLectures());
 
         // [7단계] 배너 이미지 저장
-        List<String> storedPaths = fileStorageService.storeFiles(List.of(bannerFile));
+        List<String> storedPaths = fileStorageService.storeFiles(List.of(bannerFile), "public/class");
         String thumbnailUrl = storedPaths.isEmpty() ? null : storedPaths.get(0);
 
         // [8단계] 클래스 엔티티 생성 및 저장 (초기 상태: DRAFT)
@@ -585,7 +585,7 @@ public class TutorClassService {
         MultipartFile bannerFile = request.getBannerImage();
         if (bannerFile != null && !bannerFile.isEmpty()) {
             validateBannerImage(bannerFile);
-            List<String> storedPaths = fileStorageService.storeFiles(List.of(bannerFile));
+            List<String> storedPaths = fileStorageService.storeFiles(List.of(bannerFile), "public/class");
             if (!storedPaths.isEmpty()) {
                 clazz.setThumbnailUrl(storedPaths.get(0));
             }

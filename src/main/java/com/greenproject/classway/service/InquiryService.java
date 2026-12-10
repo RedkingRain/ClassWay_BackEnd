@@ -53,7 +53,7 @@ public class InquiryService {
         inquiryRepository.save(inquiry);
 
         // DB 저장이 실패해도 이미 저장된 파일은 폴더에 남음, 파일이 많아지면 정리 작업 추가
-        List<String> paths = fileStorageService.storeFiles(files);
+        List<String> paths = fileStorageService.storeFiles(files, "private/inquiry");
         for (int i = 0; i < files.size(); i++) {
             InquiryFile inquiryFile = new InquiryFile();
             inquiryFile.setInquiry(inquiry);

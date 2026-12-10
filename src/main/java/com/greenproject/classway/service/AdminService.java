@@ -31,20 +31,18 @@ import com.greenproject.classway.repository.InquiryRepository;
 import com.greenproject.classway.repository.TutorRepository;
 import com.greenproject.classway.repository.TutorsCareerFileRepository;
 import com.greenproject.classway.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
+import com.greenproject.classway.service.file.FileStorageService;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -68,9 +66,8 @@ public class AdminService {
     private final InquiryFileRepository inquiryFileRepository;
     private final AlarmService alarmService;        // 승인·반려 결과를 신청자에게 알림
     private final ApplicationEventPublisher eventPublisher;
-    private final Path uploadRoot;                  // 업로드 폴더 (제출 자료 보기 때 이 폴더 밖 파일은 막음)
+    private final FileStorageService fileStorageService;
 
-    // @Value는 Lombok 생성자로 넘길 수 없어서 생성자를 직접 작성
     public AdminService(UserRepository userRepository,
                         TutorRepository tutorRepository,
                         TutorsCareerFileRepository tutorsCareerFileRepository,
@@ -78,7 +75,7 @@ public class AdminService {
                         InquiryFileRepository inquiryFileRepository,
                         AlarmService alarmService,
                         ApplicationEventPublisher eventPublisher,
-                        @Value("${spring.file.storage}") String uploadDir) {
+                        FileStorageService fileStorageService) {
         this.userRepository = userRepository;
         this.tutorRepository = tutorRepository;
         this.tutorsCareerFileRepository = tutorsCareerFileRepository;
@@ -86,9 +83,7 @@ public class AdminService {
         this.inquiryFileRepository = inquiryFileRepository;
         this.alarmService = alarmService;
         this.eventPublisher = eventPublisher;
-        // 파일 저장(LocalFileStorageServiceImpl)과 같은 설정값 → 절대 경로로 바꿔 둠
-        // - 실제 경로(toRealPath) 변환은 파일 보기 때 함 (서버 시작 시 폴더가 아직 없으면 여기서 예외가 나 서버가 안 뜰 수 있어서)
-        this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
+        this.fileStorageService = fileStorageService;
     }
 
     //====================================
@@ -216,42 +211,17 @@ public class AdminService {
         TutorsCareerFile file = tutorsCareerFileRepository.findByFileIdAndTutor_TutorId(fileId, tutorId)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 파일입니다."));
 
-        // 3. 바로가기(심볼릭 링크)를 끝까지 따라간 "실제 경로"로 변환
-        // - 업로드 폴더도 실제 경로로 구해야 두 경로를 같은 기준으로 비교할 수 있음
-        // - 파일(또는 업로드 폴더)이 실제로 없으면 toRealPath()가 IOException -> 404
-        Path realRoot;
-        Path realPath;
-        try {
-            realRoot = uploadRoot.toRealPath();
-            realPath = Paths.get(file.getFileUrl()).toRealPath();
-        } catch (IOException e) {
-            throw new ResourceNotFoundException("파일을 찾을 수 없습니다.");
-        }
+        // 3. 활성 FileStorageService(로컬 또는 S3)에서 파일 조회
+        Resource resource = fileStorageService.loadFile(file.getFileUrl());
 
-        // 4. 실제 위치가 업로드 폴더 밖이면 막음 (바로가기로 다른 파일을 읽는 것 방지)
-        if (!realPath.startsWith(realRoot)) {
-            throw new AuthorizationFailureException("접근할 수 없는 파일입니다.");
-        }
+        // 4. 파일명으로 Content-Type 판별 (모르면 일반 바이너리)
+        String contentType = MediaTypeFactory.getMediaType(file.getFileName())
+                .orElse(MediaType.APPLICATION_OCTET_STREAM)
+                .toString();
 
-        // 5. 폴더 등 일반 파일이 아니면 404 (존재 여부는 3단계에서 이미 확인)
-        if (!Files.isRegularFile(realPath)) {
-            throw new ResourceNotFoundException("파일을 찾을 수 없습니다.");
-        }
-
-        // 6. 파일 종류 판별 (모르면 일반 바이너리)
-        String contentType = null;
-        try {
-            contentType = Files.probeContentType(realPath);
-        } catch (IOException ignored) {
-            // 판별 실패 → 아래에서 기본값 사용
-        }
-        if (contentType == null) {
-            contentType = "application/octet-stream";
-        }
-
-        // 7. 검사를 통과한 실제 경로의 파일 + 종류 + 원래 파일명 돌려주기
+        // 5. 파일 + 종류 + 원래 파일명 돌려주기
         return new TutorFileDownload(
-                new FileSystemResource(realPath),
+                resource,
                 contentType,
                 toOriginalFileName(file.getFileName())
         );

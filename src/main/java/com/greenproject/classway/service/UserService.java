@@ -65,7 +65,7 @@ public class UserService {
             throw new InvalidStateException("JPG 또는 PNG 이미지 파일을 용량 제한에 맞게 선택해 주세요.");
         }
         User user = findLoginUser();
-        List<String> paths = fileStorageService.storeFiles(List.of(image));
+        List<String> paths = fileStorageService.storeFiles(List.of(image), "public/profile");
         user.setProfileImage(paths.get(0));
     }
 

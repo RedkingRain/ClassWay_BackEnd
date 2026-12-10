@@ -80,7 +80,8 @@ class TutorReapplicationServiceTest {
         when(careerFileRepository.findByTutorOrderByFileIdAsc(tutor)).thenReturn(List.of(keep, remove));
         MockMultipartFile upload = new MockMultipartFile("documentFiles", "new.pdf", "application/pdf",
                 "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.US_ASCII));
-        when(fileStorageService.storeFiles(List.of(upload))).thenReturn(List.of("/upload/12345678-1234-1234-1234-123456789012_new.pdf"));
+        when(fileStorageService.storeFiles(List.of(upload), "private/tutor"))
+                .thenReturn(List.of("/upload/12345678-1234-1234-1234-123456789012_new.pdf"));
         when(tutorRepository.updateAppliedAt(eq(12), any(LocalDateTime.class))).thenReturn(1);
 
         service.reapply("  새 경력  ", List.of(1), List.of(upload));
@@ -101,7 +102,7 @@ class TutorReapplicationServiceTest {
 
         assertThrows(InvalidStateException.class, () -> service.reapply("경력", List.of(99), List.of()));
 
-        verify(fileStorageService, never()).storeFiles(any());
+        verify(fileStorageService, never()).storeFiles(any(), any());
         verify(tutorRepository, never()).updateAppliedAt(any(), any());
         assertEquals(TutorApprovalStatus.REJECTED, tutor.getApprovalStatus());
     }
@@ -114,7 +115,7 @@ class TutorReapplicationServiceTest {
 
         assertThrows(InvalidStateException.class, () -> service.reapply("경력", List.of(), List.of(invalid)));
 
-        verify(fileStorageService, never()).storeFiles(any());
+        verify(fileStorageService, never()).storeFiles(any(), any());
         assertEquals(TutorApprovalStatus.REJECTED, tutor.getApprovalStatus());
     }
 
@@ -134,7 +135,7 @@ class TutorReapplicationServiceTest {
                     () -> service.reapply("경력", List.of(), List.of(invalid)));
         }
 
-        verify(fileStorageService, never()).storeFiles(any());
+        verify(fileStorageService, never()).storeFiles(any(), any());
         assertEquals(TutorApprovalStatus.REJECTED, tutor.getApprovalStatus());
     }
 
@@ -144,7 +145,7 @@ class TutorReapplicationServiceTest {
         when(careerFileRepository.findByTutorOrderByFileIdAsc(tutor)).thenReturn(List.of());
         MockMultipartFile jpeg = imageFile("photo.jpg", "image/jpeg", "jpeg");
         MockMultipartFile png = imageFile("certificate.png", "image/png", "png");
-        when(fileStorageService.storeFiles(List.of(jpeg, png)))
+        when(fileStorageService.storeFiles(List.of(jpeg, png), "private/tutor"))
                 .thenReturn(List.of("/upload/photo.jpg", "/upload/certificate.png"));
         when(tutorRepository.updateAppliedAt(eq(12), any(LocalDateTime.class))).thenReturn(1);
 

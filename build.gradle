@@ -53,6 +53,13 @@ dependencies {
 
 	// 강의 본문 HTML 정화 (허용한 태그만 남김)
 	implementation 'org.jsoup:jsoup:1.18.3'
+
+	// ALB 헬스 체크용 /actuator/health
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+	// AWS S3 (운영 파일 저장소)
+	implementation platform('software.amazon.awssdk:bom:2.29.0')
+	implementation 'software.amazon.awssdk:s3'
 }
 
 tasks.named('test') {

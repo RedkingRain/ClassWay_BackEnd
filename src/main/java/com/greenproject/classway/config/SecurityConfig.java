@@ -87,6 +87,8 @@ public class SecurityConfig {
                     // 비로그인도 볼 수 있는 약관 조회 API
                     .requestMatchers(HttpMethod.GET, "/terms/**")
                     .permitAll()
+                    // ALB 헬스 체크 허용
+                    .requestMatchers("/actuator/health").permitAll()
                     .anyRequest().authenticated() // 나머지 모든 요청은 인증 필요
             ).addFilterBefore(authenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
