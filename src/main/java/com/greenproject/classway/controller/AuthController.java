@@ -32,6 +32,12 @@ public class AuthController {
     @Value("${FRONT_URL:http://localhost:5173}")
     private String frontUrl;
 
+    @Value("${app.cookie.secure:false}")
+    private boolean cookieSecure;
+
+    @Value("${app.cookie.same-site:Lax}")
+    private String cookieSameSite;
+
     @Operation(summary = "수강생 회원가입 API", description = "수강생의 회원가입 진행(password 기반)")
     @PostMapping("/signup/student")
     public ResponseEntity<ApiResponse<Void>> signupStudent(@Valid @ModelAttribute SignupStudentRequest signupStudentRequest) {
@@ -272,9 +278,8 @@ public class AuthController {
     private String httpOnlyCookie(String name, String value, String path, Duration maxAge) {
         return ResponseCookie.from(name, value)
                 .httpOnly(true)
-                // 현재 서버가 http라 false, https로 배포할 때 true로 바꾸기 (리프레시, 흐름 쿠키 모두)
-                .secure(false)
-                .sameSite("Lax")
+                .secure(cookieSecure)
+                .sameSite(cookieSameSite)
                 .path(path)
                 .maxAge(maxAge)
                 .build()

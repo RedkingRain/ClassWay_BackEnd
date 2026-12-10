@@ -65,3 +65,8 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// Only build the executable boot jar (Dockerfile copies build/libs/*.jar)
+jar {
+	enabled = false
+}
