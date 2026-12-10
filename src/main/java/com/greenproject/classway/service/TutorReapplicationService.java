@@ -75,7 +75,7 @@ public class TutorReapplicationService {
         }
         uploads.forEach(this::validateFile);
 
-        List<String> storedPaths = fileStorageService.storeFiles(uploads);
+        List<String> storedPaths = fileStorageService.storeFiles(uploads, "private/tutor");
         if (storedPaths.size() != uploads.size()) {
             throw new InvalidStateException("증빙 자료를 저장하지 못했습니다.");
         }

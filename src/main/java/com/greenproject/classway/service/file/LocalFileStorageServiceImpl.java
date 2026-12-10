@@ -6,6 +6,7 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import java.util.UUID;
 
 @Service
 @Primary // 현재는 이 로컬 구현체를 우선적으로 주입받아 사용하겠다는 의미.
+@Profile("!prod")
 public class LocalFileStorageServiceImpl implements FileStorageService {
     private final String uploadDir;
 

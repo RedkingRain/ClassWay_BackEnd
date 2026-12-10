@@ -573,7 +573,7 @@ public class StudyService {
 
     // DB 저장이 실패해도 이미 저장된 파일은 폴더에 남음
     private void savePostFiles(StudyPost post, List<MultipartFile> files) {
-        List<String> paths = fileStorageService.storeFiles(files);
+        List<String> paths = fileStorageService.storeFiles(files, "private/study");
         for (int i = 0; i < files.size(); i++) {
             StudyPostFile postFile = new StudyPostFile();
             postFile.setPost(post);

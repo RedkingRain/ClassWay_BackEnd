@@ -70,7 +70,7 @@ public class AuthService {
         user.setNickname(signupStudentRequest.getNickname());
 
         // 1. 파일 저장 서비스 호출 (로컬이든 S3든 인터페이스를 통해 알아서 처리됨)
-        List<String> imageFilePaths = fileStorageService.storeFiles(signupStudentRequest.getProfile_image());
+        List<String> imageFilePaths = fileStorageService.storeFiles(signupStudentRequest.getProfile_image(), "public/profile");
         // 2. 반환받은 경로(URL) 리스트를 DB 엔티티에 매핑하여 저장
         for (String path : imageFilePaths) {
             user.setProfileImage(path);
@@ -111,7 +111,7 @@ public class AuthService {
         user.setNickname(signupTutorRequest.getNickname());
 
         // 1. 파일 저장 서비스 호출 (로컬이든 S3든 인터페이스를 통해 알아서 처리됨)
-        List<String> imageFilePaths = fileStorageService.storeFiles(signupTutorRequest.getProfile_image());
+        List<String> imageFilePaths = fileStorageService.storeFiles(signupTutorRequest.getProfile_image(), "public/profile");
         // 2. 반환받은 경로(URL) 리스트를 DB 엔티티에 매핑하여 저장
         for (String path : imageFilePaths) {
             user.setProfileImage(path);
@@ -150,7 +150,7 @@ public class AuthService {
 
         Tutor newTutor = optionalTutor.get();
 
-        List<String> documentFilePaths = fileStorageService.storeFiles(signupTutorRequest.getDocument_file());
+        List<String> documentFilePaths = fileStorageService.storeFiles(signupTutorRequest.getDocument_file(), "private/tutor");
         for (String path : documentFilePaths) {
             String normalizedPath = path.replace("\\", "/");
             String savedFileName = normalizedPath.substring(normalizedPath.lastIndexOf('/') + 1);
