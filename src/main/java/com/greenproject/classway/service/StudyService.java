@@ -21,6 +21,8 @@ import com.greenproject.classway.repository.ReservationRepository;
 import com.greenproject.classway.repository.StudyPostRepository;
 import com.greenproject.classway.repository.UserRepository;
 import lombok.AllArgsConstructor;
+import com.greenproject.classway.event.ClassContentCreatedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,6 +79,7 @@ public class StudyService {
     private final FileStorageService fileStorageService;
     private final ClassQnaRepository classQnaRepository;
     private final AlarmService alarmService;
+    private final ApplicationEventPublisher eventPublisher;
 
     // 수업이 끝난(COMPLETED) 수강생도 공지와 자료는 계속 볼 수 있게 함
     private static final List<ReservationStatus> STUDY_STATUSES =
@@ -478,14 +481,14 @@ public class StudyService {
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 강의입니다."));
     }
 
-    // 같은 트랜잭션이라 알림 저장이 실패하면 강의 수정, 게시물 등록도 같이 취소됨
     private void sendClassContentAlarm(ClassEntity clazz, String message, String linkUrl) {
-        List<User> receivers = reservationRepository.findClassContentAlarmUsers(clazz.getClassId(), STUDY_STATUSES);
+        List<Integer> receiverIds = reservationRepository.findClassContentAlarmUserIds(clazz.getClassId(), STUDY_STATUSES);
+        if (receiverIds.isEmpty()) {
+            return;
+        }
         // 클래스명이 길어 100자에서 잘려도 알림 종류는 남도록 문구를 앞에 둠
         String title = message + " [" + clazz.getTitle() + "]";
-        for (User receiver : receivers) {
-            alarmService.send(receiver, AlarmType.CLASS, title, linkUrl);
-        }
+        eventPublisher.publishEvent(new ClassContentCreatedEvent(clazz.getClassId(), receiverIds, title, linkUrl));
     }
 
     // 클래스 강사, 관리자, 수강생만 통과

@@ -1,6 +1,5 @@
 package com.greenproject.classway.repository;
 
-import com.greenproject.classway.entity.User;
 import com.greenproject.classway.entity.OrderItem;
 import com.greenproject.classway.entity.Reservation;
 import com.greenproject.classway.global.ClassStatus;
@@ -183,14 +182,14 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
 
     // 같은 클래스 예약이 여러 건이어도 회원당 한 번만 받도록 DISTINCT
     @Query("""
-            SELECT DISTINCT r.user
+            SELECT DISTINCT r.user.id
             FROM Reservation r
             WHERE r.clazz.classId = :classId
               AND r.status IN :statuses
               AND r.user.classContentAlarm = true
             """)
-    List<User> findClassContentAlarmUsers(@Param("classId") Integer classId,
-                                          @Param("statuses") List<ReservationStatus> statuses);
+    List<Integer> findClassContentAlarmUserIds(@Param("classId") Integer classId,
+                                               @Param("statuses") List<ReservationStatus> statuses);
 
     // 알림 제목에 클래스 제목과 시작 시각을 써서 회원, 클래스, 일정을 같이 꺼냄 (N+1 방지)
     @Query("""
