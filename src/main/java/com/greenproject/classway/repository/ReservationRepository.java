@@ -18,6 +18,23 @@ import java.util.Optional;
 public interface ReservationRepository extends JpaRepository<Reservation, Integer> {
     @Query("SELECT COUNT(r) FROM Reservation r WHERE r.user.id = :userId AND r.clazz.classType = com.greenproject.classway.global.ClassType.OFFLINE AND r.status = com.greenproject.classway.global.ReservationStatus.RESERVED AND r.schedule.startAt > :now")
     long countUpcomingOfflineReservations(@Param("userId") Integer userId, @Param("now") LocalDateTime now);
+
+    @Query("""
+            SELECT r FROM Reservation r
+            JOIN FETCH r.user u
+            JOIN FETCH r.orderItem oi
+            LEFT JOIN r.schedule s
+            WHERE r.clazz.classId = :classId
+              AND (:scheduleId IS NULL OR s.scheduleId = :scheduleId)
+              AND (:status IS NULL OR r.status = :status)
+              AND (:name IS NULL OR LOWER(u.name) LIKE CONCAT('%', LOWER(:name), '%'))
+            ORDER BY r.reservedAt DESC, r.reservationId DESC
+            """)
+    List<Reservation> findTutorStudents(@Param("classId") Integer classId,
+                                        @Param("scheduleId") Integer scheduleId,
+                                        @Param("status") ReservationStatus status,
+                                        @Param("name") String name);
+
     // 수강생 수: 예약 확정(RESERVED) , 수업 완료(COMPLETED) 건수
     long countByClazz_ClassIdAndStatusIn(Integer classId, List<ReservationStatus> statuses);
     // 이 회원이 이 클래스를 수강 중인지 (로그인 토큰의 이메일로 확인)
