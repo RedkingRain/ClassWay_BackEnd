@@ -304,9 +304,13 @@ public class StudyService {
         checkStudyAccess(clazz, loginUser);
 
         StudyPost post = findClassPost(classId, postId);
-        // 읽은 직후 강사가 지웠으면 0줄이 바뀜: 지워진 글을 보여주지 않음
-        if (studyPostRepository.increaseViewCount(postId) == 0) {
-            throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+        boolean isTutor = isClassTutor(clazz, loginUser);
+        // 조회수는 수강생이 읽은 횟수만 셈 (강사가 등록 직후 자기 글로 이동해도 올라가지 않게)
+        if (!isTutor && loginUser.getRole() != UserRole.ADMIN) {
+            // 읽은 직후 강사가 지웠으면 0줄이 바뀜: 지워진 글을 보여주지 않음
+            if (studyPostRepository.increaseViewCount(postId) == 0) {
+                throw new ResourceNotFoundException("존재하지 않는 게시물입니다.");
+            }
         }
 
         List<StudyPostResponse.FileInfo> fileInfos = new ArrayList<>();
@@ -329,7 +333,7 @@ public class StudyService {
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
                 .viewCount(studyPostRepository.findViewCount(postId))
-                .isTutor(isClassTutor(clazz, loginUser))
+                .isTutor(isTutor)
                 .files(fileInfos)
                 .build();
     }
