@@ -1,0 +1,42 @@
+# =====================================================================
+# ClassWay 비밀키(Secret) 유출 자동 검사 워크플로우 (Gitleaks)
+# - 소스코드나 커밋 히스토리에 API 키, DB 비밀번호, 토큰 등이 포함되는지 감시합니다.
+# - PR 및 main 푸시 시 자동 실행되며, 유출이 발견되면 즉시 실패 처리합니다.
+# =====================================================================
+name: Secret Scan (Gitleaks)
+
+# 1. 워크플로우 실행 조건
+on:
+  pull_request:
+    branches: [ develop, main ]   # develop 및 main 대상 PR이 열리거나 업데이트될 때 실행
+  push:
+    branches: [ main ]            # main 브랜치에 직접 Push(또는 머지)될 때도 재검증
+
+# 2. 중복 실행 방지 (같은 PR/브랜치에 새 커밋이 올라오면 이전 검사는 즉시 취소)
+concurrency:
+  group: gitleaks-${{ github.ref }}
+  cancel-in-progress: true
+
+# 3. 최소 권한 설정 (CodeQL actions/missing-workflow-permissions 대응)
+permissions:
+  contents: read          # 소스 코드 및 커밋 히스토리 읽기
+  pull-requests: write    # PR에 Gitleaks 검사 결과/코멘트 기록
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest        # GitHub 제공 최신 Ubuntu 러너에서 실행
+
+    steps:
+      # Step 1. 소스 코드 및 전체 Git 커밋 히스토리 내려받기
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # ★ 필수: 기본값(1)이면 최근 1개 커밋만 가져오므로,
+                                  #        PR 내 모든 커밋과 과거 기록까지 빠짐없이 검사하기 위해 0으로 설정
+
+      # Step 2. Gitleaks 실행 (Git 커밋/변경 내역 전체에서 비밀키 패턴 탐색)
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          # GitHub가 자동으로 발급하는 실행용 토큰 (PR 코멘트/커밋 상태 보고 및 API 조회에 사용)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
