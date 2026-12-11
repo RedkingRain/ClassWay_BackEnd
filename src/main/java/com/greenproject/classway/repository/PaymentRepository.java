@@ -17,4 +17,5 @@ public interface PaymentRepository extends JpaRepository<Payment, Integer> {
     List<Payment> findByOrderIn(Collection<Order> orders);
     List<Payment> findByStatus(PaymentStatus status);
     List<Payment> findByFailReason(String failReason);
+    long countByFailReasonAndStatus(String failReason, PaymentStatus status);
 }

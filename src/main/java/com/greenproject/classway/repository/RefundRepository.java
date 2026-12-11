@@ -14,6 +14,15 @@ import java.util.Collection;
 import java.util.List;
 
 public interface RefundRepository extends JpaRepository<Refund, Integer> {
+    @Query("""
+            SELECT r FROM Refund r JOIN FETCH r.orderItem oi
+            JOIN FETCH oi.clazz c JOIN FETCH c.tutor JOIN FETCH c.category
+            WHERE r.status = com.greenproject.classway.global.RefundStatus.COMPLETED
+              AND r.processedAt >= :from AND r.processedAt < :to
+            """)
+    List<Refund> findCompletedForStatistics(@Param("from") java.time.LocalDateTime from,
+                                            @Param("to") java.time.LocalDateTime to);
+
     List<Refund> findByOrderItemIn(Collection<OrderItem> orderItems);
 
     // 결제 내역 목록 조회 시 주문별 최근 환불 완료 일시 추출용 일괄 조회

@@ -114,4 +114,17 @@ public interface ClassEntityRepository extends JpaRepository<ClassEntity, Intege
     int changeStatus(@Param("classId") Integer classId,
                      @Param("fromStatus") ClassStatus fromStatus,
                      @Param("toStatus") ClassStatus toStatus);
+
+    interface StatisticsClassOption {
+        Integer getClassId();
+        String getTitle();
+    }
+
+    @Query("""
+            SELECT c.classId AS classId, c.title AS title
+            FROM ClassEntity c WHERE c.status <> com.greenproject.classway.global.ClassStatus.DRAFT
+              AND (:tutorId IS NULL OR c.tutor.tutorId = :tutorId)
+            ORDER BY c.classId DESC
+            """)
+    List<StatisticsClassOption> findStatisticsClassOptions(@Param("tutorId") Integer tutorId);
 }
