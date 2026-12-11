@@ -1,0 +1,13 @@
+.git
+.github
+.gradle
+.idea
+build/*
+!build/libs/
+build/libs/*-plain.jar
+out
+*.env*
+*.pem
+*.log
+uploads/
+src/test
