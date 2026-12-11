@@ -6,6 +6,7 @@ import com.greenproject.classway.service.AuthService;
 import com.greenproject.classway.service.SocialAuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import com.greenproject.classway.service.PasswordlessService;
 
 import java.net.URI;
 import java.time.Duration;
@@ -25,8 +27,10 @@ import java.time.Duration;
 public class AuthController {
     private final AuthService authService;
     private final SocialAuthService socialAuthService;
+    private final PasswordlessService passwordlessService;
     private static final String REFRESH_COOKIE = "refresh_token";
     private static final String SOCIAL_FLOW_COOKIE = "social_flow";
+    private static final String PASSWORDLESS_FLOW_COOKIE = "passwordless_flow";
 
     // 소셜 인증 뒤 돌아갈 프론트 주소, 요청 값이 아니라 설정 값으로 고정 (다른 사이트로 보내는 공격 방지)
     @Value("${FRONT_URL:http://localhost:5173}")
@@ -243,6 +247,73 @@ public class AuthController {
         return socialLoginResponse(socialAuthService.signup(flowToken, socialSignupRequest));
     }
 
+    @Operation(summary = "Passwordless 로그인 시작 API", description = "앱으로 승인 요청을 보내고 인증 숫자와 남은 시간(초)을 반환, 진행 상태는 쿠키로")
+    @PostMapping("/passwordless/login")
+    public ResponseEntity<ApiResponse<PasswordlessResponse.Login>> passwordlessLogin(
+            @Valid @RequestBody EmailCheckRequest emailCheckRequest,
+            HttpServletRequest request
+    ) {
+        PasswordlessResponse.Login result = passwordlessService.startLogin(emailCheckRequest.getEmail(), clientIp(request));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, passwordlessFlowCookie(result.getFlowToken(), Duration.ofSeconds(result.getTerm())))
+                .body(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "Passwordless 로그인 결과 API", description = "WAITING이면 다시 호출, APPROVED면 로그인 응답과 리프레시 쿠키 (CANCELED, EXPIRED, FAILED는 종료)")
+    @PostMapping("/passwordless/result")
+    public ResponseEntity<ApiResponse<PasswordlessResponse.Result>> passwordlessResult(
+            @CookieValue(name = PASSWORDLESS_FLOW_COOKIE, required = false) String flowToken
+    ) {
+        PasswordlessResponse.Result result = passwordlessService.checkResult(flowToken);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+        if (result.getLogin() != null) {
+            response.header(HttpHeaders.SET_COOKIE, refreshCookie(result.getLogin().getRefreshToken(), Duration.ofDays(7)));
+        }
+        // 대기 중이 아니면 끝난 요청이라 흐름 쿠키를 지움
+        if (!"WAITING".equals(result.getStatus())) {
+            response.header(HttpHeaders.SET_COOKIE, passwordlessFlowCookie("", Duration.ZERO));
+        }
+        return response.body(ApiResponse.ok(result));
+    }
+
+    @Operation(summary = "Passwordless 로그인 취소 API", description = "휴대폰 앱 승인 요청을 취소하고 흐름 쿠키를 지움")
+    @PostMapping("/passwordless/cancel")
+    public ResponseEntity<ApiResponse<Void>> passwordlessCancel(
+            @CookieValue(name = PASSWORDLESS_FLOW_COOKIE, required = false) String flowToken
+    ) {
+        passwordlessService.cancelLogin(flowToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, passwordlessFlowCookie("", Duration.ZERO))
+                .body(ApiResponse.ok());
+    }
+
+    @Operation(summary = "Passwordless 재설정 인증번호 발송 API", description = "등록된 회원에게만 발송, 아니어도 같은 성공 응답")
+    @PostMapping("/passwordless/reset/send_code")
+    public ResponseEntity<ApiResponse<Void>> passwordlessResetSendCode(
+            @Valid @RequestBody EmailCheckRequest emailCheckRequest
+    ) {
+        passwordlessService.sendResetCode(emailCheckRequest.getEmail());
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "Passwordless 재설정 API", description = "이메일 인증번호 확인 후 등록 해제")
+    @PostMapping("/passwordless/reset")
+    public ResponseEntity<ApiResponse<Void>> passwordlessReset(
+            @Valid @RequestBody EmailVerifyRequest emailVerifyRequest
+    ) {
+        passwordlessService.reset(emailVerifyRequest);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    // 배포는 Cloudflare, ALB를 거쳐 getRemoteAddr()가 ALB 주소라 Cloudflare가 넣은 원래 IP를 먼저 봄
+    private String clientIp(HttpServletRequest request) {
+        String ip = request.getHeader("CF-Connecting-IP");
+        if (ip == null || ip.isBlank()) {
+            return request.getRemoteAddr();
+        }
+        return ip;
+    }
+
     // 리프레시 쿠키는 발급하고, 다 쓴 흐름 쿠키는 지움
     private ResponseEntity<ApiResponse<LoginResponse>> socialLoginResponse(LoginResponse result) {
         return ResponseEntity.ok()
@@ -273,6 +344,11 @@ public class AuthController {
     private String socialFlowCookie(String token, Duration maxAge) {
         // 소셜 인증 API에만 붙도록 경로 제한
         return httpOnlyCookie(SOCIAL_FLOW_COOKIE, token, "/auth/social", maxAge);
+    }
+
+    private String passwordlessFlowCookie(String token, Duration maxAge) {
+        // 패스워드리스 API에만 붙도록 경로 제한
+        return httpOnlyCookie(PASSWORDLESS_FLOW_COOKIE, token, "/auth/passwordless", maxAge);
     }
 
     private String httpOnlyCookie(String name, String value, String path, Duration maxAge) {

@@ -34,6 +34,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import com.greenproject.classway.dto.AlarmSettingResponse;
 import com.greenproject.classway.dto.AlarmSettingUpdateRequest;
+import com.greenproject.classway.dto.PasswordlessResponse;
+import com.greenproject.classway.service.PasswordlessService;
 
 /**
  * 마이페이지 API 요청을 받는 창구
@@ -50,6 +52,7 @@ public class UserController {
     private final ReviewService reviewService;
     private final WishService wishService;
     private final ClassQnaService classQnaService;
+    private final PasswordlessService passwordlessService;
 
     @Operation(summary = "내 클래스 문의 목록 조회")
     @GetMapping("/qnas")
@@ -118,6 +121,7 @@ public class UserController {
     @DeleteMapping("/withdraw")
     public ResponseEntity<ApiResponse<Void>> withdraw() {
         userService.withdraw();
+        passwordlessService.cleanUpAfterWithdraw();
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
@@ -205,6 +209,31 @@ public class UserController {
             @Valid @RequestBody AlarmSettingUpdateRequest request
     ) {
         userService.updateAlarmSetting(request);
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @Operation(summary = "Passwordless 등록 여부 조회 API", description = "마이페이지 Passwordless 표시용")
+    @GetMapping("/passwordless")
+    public ResponseEntity<ApiResponse<PasswordlessResponse.Status>> getPasswordlessStatus() {
+        return ResponseEntity.ok(ApiResponse.ok(passwordlessService.getStatus()));
+    }
+
+    @Operation(summary = "Passwordless 등록 QR 발급 API", description = "QR과 직접 입력용 서버 주소, 등록 코드, 유효 시간(초)")
+    @PostMapping("/passwordless/register")
+    public ResponseEntity<ApiResponse<PasswordlessResponse.Register>> registerPasswordless() {
+        return ResponseEntity.ok(ApiResponse.ok(passwordlessService.startRegister()));
+    }
+
+    @Operation(summary = "Passwordless 등록 확인 API", description = "QR 화면이 반복 호출, 앱 등록이 끝났으면 enabled true로 저장")
+    @PostMapping("/passwordless/register/check")
+    public ResponseEntity<ApiResponse<PasswordlessResponse.Status>> checkPasswordlessRegister() {
+        return ResponseEntity.ok(ApiResponse.ok(passwordlessService.checkRegister()));
+    }
+
+    @Operation(summary = "Passwordless 해제 API", description = "인증 서버 등록을 지우고 이메일, 비밀번호 로그인으로 돌아감")
+    @DeleteMapping("/passwordless")
+    public ResponseEntity<ApiResponse<Void>> releasePasswordless() {
+        passwordlessService.release();
         return ResponseEntity.ok(ApiResponse.ok());
     }
 }
