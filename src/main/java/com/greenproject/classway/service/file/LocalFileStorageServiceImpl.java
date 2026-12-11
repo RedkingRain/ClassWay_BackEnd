@@ -37,16 +37,33 @@ public class LocalFileStorageServiceImpl implements FileStorageService {
             return filePaths;
         }
 
+        Path uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
+
         for (MultipartFile file : files) {
             if (file.isEmpty()) continue;
 
             String originalFilename = "";
             try {
                 originalFilename = file.getOriginalFilename();
-                String savedFilename = UUID.randomUUID().toString() + "_" + originalFilename;
+                if (originalFilename == null || originalFilename.isBlank()) {
+                    throw new IllegalArgumentException("유효하지 않은 파일명입니다.");
+                }
 
-                Path filePath = Paths.get(uploadDir + savedFilename);
-                Files.createDirectories(filePath.getParent());
+                String safeOriginalFilename = Paths.get(originalFilename).getFileName().toString();
+                if (safeOriginalFilename.contains("..")
+                        || safeOriginalFilename.contains("/")
+                        || safeOriginalFilename.contains("\\")) {
+                    throw new IllegalArgumentException("유효하지 않은 파일명입니다.");
+                }
+
+                String savedFilename = UUID.randomUUID().toString() + "_" + safeOriginalFilename;
+                Path filePath = uploadRoot.resolve(savedFilename).normalize();
+
+                if (!filePath.startsWith(uploadRoot)) {
+                    throw new AuthorizationFailureException("접근할 수 없는 파일 경로입니다.");
+                }
+
+                Files.createDirectories(uploadRoot);
 
                 // 파일 로컬 디스크에 저장
                 file.transferTo(filePath.toFile());
