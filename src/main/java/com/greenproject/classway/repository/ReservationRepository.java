@@ -16,6 +16,14 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Integer> {
+    @Query("""
+            SELECT r FROM Reservation r JOIN FETCH r.orderItem oi
+            JOIN FETCH r.clazz c JOIN FETCH c.tutor JOIN FETCH c.category
+            WHERE r.reservedAt >= :from AND r.reservedAt < :to
+              AND r.status <> com.greenproject.classway.global.ReservationStatus.CANCELED
+            """)
+    List<Reservation> findForStatistics(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
     @Query("SELECT COUNT(r) FROM Reservation r WHERE r.user.id = :userId AND r.clazz.classType = com.greenproject.classway.global.ClassType.OFFLINE AND r.status = com.greenproject.classway.global.ReservationStatus.RESERVED AND r.schedule.startAt > :now")
     long countUpcomingOfflineReservations(@Param("userId") Integer userId, @Param("now") LocalDateTime now);
 

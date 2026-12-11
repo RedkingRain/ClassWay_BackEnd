@@ -11,8 +11,19 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 
 public interface ClassScheduleRepository extends JpaRepository<ClassSchedule, Integer> {
+    @Query("""
+            SELECT s FROM ClassSchedule s JOIN FETCH s.clazz c
+            WHERE c.tutor.tutorId = :tutorId AND s.startAt > :now
+              AND s.status IN (com.greenproject.classway.global.ScheduleStatus.OPEN,
+                               com.greenproject.classway.global.ScheduleStatus.FULL)
+            ORDER BY s.startAt, s.scheduleId
+            """)
+    List<ClassSchedule> findNextTutorSchedules(@Param("tutorId") Integer tutorId,
+                                                @Param("now") LocalDateTime now, Pageable pageable);
+
     List<ClassSchedule> findByClazz_ClassIdOrderByStartAtAsc(Integer classId);
 
     List<ClassSchedule> findByStatusInAndStartAtBefore(List<ScheduleStatus> statuses, LocalDateTime now);

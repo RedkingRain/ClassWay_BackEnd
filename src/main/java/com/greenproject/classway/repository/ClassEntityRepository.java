@@ -18,6 +18,19 @@ import java.math.BigDecimal;
 import java.util.Optional;
 
 public interface ClassEntityRepository extends JpaRepository<ClassEntity, Integer> {
+    interface StatisticsClassOption {
+        Integer getClassId();
+        String getTitle();
+    }
+
+    @Query("""
+            SELECT c.classId AS classId, c.title AS title
+            FROM ClassEntity c WHERE c.status <> com.greenproject.classway.global.ClassStatus.DRAFT
+              AND (:tutorId IS NULL OR c.tutor.tutorId = :tutorId)
+            ORDER BY c.classId DESC
+            """)
+    List<StatisticsClassOption> findStatisticsClassOptions(@Param("tutorId") Integer tutorId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM ClassEntity c WHERE c.classId = :classId")
     Optional<ClassEntity> findByIdForReviewUpdate(@Param("classId") Integer classId);
