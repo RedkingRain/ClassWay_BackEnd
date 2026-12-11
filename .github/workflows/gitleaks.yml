@@ -17,6 +17,11 @@ concurrency:
   group: gitleaks-${{ github.ref }}
   cancel-in-progress: true
 
+# 3. 최소 권한 설정 (CodeQL actions/missing-workflow-permissions 대응)
+permissions:
+  contents: read          # 소스 코드 및 커밋 히스토리 읽기
+  pull-requests: write    # PR에 Gitleaks 검사 결과/코멘트 기록
+
 jobs:
   gitleaks:
     runs-on: ubuntu-latest        # GitHub 제공 최신 Ubuntu 러너에서 실행
