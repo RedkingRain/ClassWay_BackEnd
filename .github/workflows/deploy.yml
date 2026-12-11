@@ -1,0 +1,128 @@
+# =====================================================================
+# ClassWay BackEnd AWS ECS 자동 배포 워크플로우
+# - main 브랜치에 코드가 Push(또는 PR 머지)될 때 자동 실행됩니다.
+# =====================================================================
+name: Deploy Backend to ECS
+
+# 1. 워크플로우 실행 조건
+on:
+  push:
+    branches: [ main ]              # main 브랜치에 반영될 때만 배포 실행
+    
+# 동일 브랜치 배포가 동시에 겹쳐 구버전이 최신 버전을 덮어쓰는 것을 방지 (순차 실행)
+concurrency:
+  group: deploy-backend-ecs
+  cancel-in-progress: false   # 배포 도중 강제 중단 방지 (앞선 배포 완료 후 최신 배포 순차 실행)
+  
+# 2. GitHub Actions 실행 권한 (OIDC 인증에 필수)
+permissions:
+  id-token: write                   # GitHub이 AWS OIDC용 임시 신분증(JWT)을 발급받기 위해 필요
+  contents: read                    # 레포지토리 소스 코드 읽기 권한
+
+# 3. 공통 환경 변수 (AWS 리소스 이름)
+env:
+  AWS_REGION: ap-northeast-2        # 서울 리전
+  ECR_REPOSITORY: classway-api      # 도커 이미지를 저장할 ECR 리포지토리 이름
+  ECS_CLUSTER: classway-cluster     # ECS 클러스터 이름
+  ECS_SERVICE: classway-service     # ECS 서비스 이름
+  ECS_TASK_DEFINITION: classway-td  # ECS 태스크 정의 패밀리 이름
+  CONTAINER_NAME: classway-api      # 태스크 정의 안의 컨테이너 이름
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest          # GitHub에서 제공하는 최신 Ubuntu 가상 머신에서 실행
+
+    steps:
+      # Step 1. GitHub 레포지토리의 최신 main 소스 코드 내려받기
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Step 2. Java 21(Temurin) 설치 및 Gradle 빌드 캐시 활성화
+      - name: JDK 21 준비 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'           # Gradle 의존성을 캐시해 빌드 시간 단축
+
+      # Step 3. 단위/통합 테스트 실행 (실패 시 이후 빌드·배포 즉시 중단)
+      - name: 테스트 및 JAR 빌드
+        run: ./gradlew clean build --no-daemon
+
+      # Step 4. AWS OIDC 로그인 (영구 키 없이 GitHub Secrets의 Role ARN으로 1시간짜리 임시 권한 획득)
+      - name: AWS OIDC 로그인
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Step 5. Amazon ECR 로그인 (레지스트리 주소를 출력값으로 받아옴)
+      - name: ECR 로그인
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step 6. Docker 이미지 빌드 (latest 대신 커밋 SHA를 태그로 사용해 버전 추적 및 롤백 명확화)
+      - name: 도커 빌드 (커밋 SHA 태그)
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${IMAGE_TAG}"
+          docker build -t "$IMAGE_URI" .
+          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
+
+      # Step 7. Trivy 보안 취약점 스캔 (ECR 푸시 전에 검사해 취약한 이미지 업로드 차단)
+      - name: Trivy 이미지 취약점 검사
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_URI }}
+          format: 'table'
+          exit-code: '1'            # 취약점 발견 시 워크플로우 실패(exit 1) 처리
+          ignore-unfixed: true      # 아직 패치가 나오지 않은 취약점은 제외
+          severity: 'CRITICAL,HIGH' # 치명적(CRITICAL)·높음(HIGH) 등급 취약점만 차단
+
+      # Step 8. 검증 통과한 Docker 이미지를 ECR에 푸시
+      - name: ECR 푸시
+        run: docker push "${{ env.IMAGE_URI }}"
+
+      # Step 9. 현재 ECS에 등록된 최신 Task Definition(환경변수·S3 .env·로깅 설정 등) 내려받기
+      - name: 현재 Task Definition 다운로드
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition ${{ env.ECS_TASK_DEFINITION }} \
+            --query taskDefinition > task-def.json
+
+      # Step 10. 기존 Task Definition의 나머지 설정은 그대로 두고 이미지 주소만 새 SHA 이미지로 교체
+      - name: 새 이미지로 Task Definition 렌더링
+        id: render-td
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-def.json
+          container-name: ${{ env.CONTAINER_NAME }}
+          image: ${{ env.IMAGE_URI }}
+
+      # Step 11. 새 Task Definition 리비전 등록 및 ECS 서비스 무중단 롤링 배포 + 안정화 대기
+      - name: ECS 롤링 배포 및 안정화 대기
+        id: deploy-ecs
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-td.outputs.task-definition }}
+          service: ${{ env.ECS_SERVICE }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true  # 새 태스크가 ALB 헬스체크를 통과하고 기존 태스크가 내려갈 때까지 대기
+
+      # Step 12. 서킷 브레이커 롤백 감지
+      # (배포 실패로 이전 리비전으로 자동 롤백되어도 wait-for-service-stability는 성공으로 끝날 수 있어,
+      #  실제 서비스에 적용된 리비전과 방금 배포한 리비전이 일치하는지 한 번 더 검증합니다.)
+      - name: 실행 중 리비전 확인 (롤백 시 실패 처리)
+        run: |
+          EXPECTED_TD="${{ steps.deploy-ecs.outputs.task-definition-arn }}"
+          RUNNING_TD=$(aws ecs describe-services \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --services ${{ env.ECS_SERVICE }} \
+            --query 'services[0].taskDefinition' --output text)
+          echo "기대 리비전: $EXPECTED_TD"
+          echo "실행 리비전: $RUNNING_TD"
+          if [ "$EXPECTED_TD" != "$RUNNING_TD" ]; then
+            echo "서킷 브레이커에 의해 이전 리비전으로 롤백되었습니다!"
+            exit 1
+          fi
