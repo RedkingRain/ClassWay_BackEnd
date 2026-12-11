@@ -76,6 +76,9 @@ public class User {
     @Column(name = "marketing_agree", nullable = false)
     private Boolean marketingAgree = false;
 
+    @Column(name = "passwordless_enabled", nullable = false)
+    private Boolean passwordlessEnabled = false;
+
     @Column(name = "terms_agreed_at", nullable = false, insertable = false, updatable = false)
     private LocalDateTime termsAgreedAt;
 
