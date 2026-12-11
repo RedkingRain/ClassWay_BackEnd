@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 
 public interface ClassEntityRepository extends JpaRepository<ClassEntity, Integer> {
+    long countByCategory_CategoryId(Integer categoryId);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM ClassEntity c WHERE c.classId = :classId")
     Optional<ClassEntity> findByIdForReviewUpdate(@Param("classId") Integer classId);
