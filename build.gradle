@@ -60,6 +60,9 @@ dependencies {
 	// AWS S3 (운영 파일 저장소)
 	implementation platform('software.amazon.awssdk:bom:2.29.0')
 	implementation 'software.amazon.awssdk:s3'
+
+	// 테스트용 인메모리 DB
+	testImplementation 'com.h2database:h2'
 }
 
 tasks.named('test') {

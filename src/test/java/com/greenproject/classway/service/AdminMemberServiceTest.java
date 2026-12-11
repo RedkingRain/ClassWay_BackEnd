@@ -20,8 +20,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.mail.MailSendException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -33,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -61,9 +58,6 @@ class AdminMemberServiceTest {
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
     }
 
     @Test
@@ -127,13 +121,8 @@ class AdminMemberServiceTest {
         otherAdmin.setLockedUntil(LocalDateTime.now().plusHours(1));
         when(members.findByIdForUpdate(3)).thenReturn(Optional.of(otherAdmin));
         when(refreshTokens.findByUserId(3)).thenReturn(List.of());
-        TransactionSynchronizationManager.initSynchronization();
 
         service.requestPasswordReset(3);
-
-        verify(authService, never()).sendTemporaryPasswordEmail(eq("other@classway.test"), anyString());
-        TransactionSynchronizationManager.getSynchronizations()
-                .forEach(TransactionSynchronization::afterCommit);
 
         ArgumentCaptor<String> password = ArgumentCaptor.forClass(String.class);
         verify(authService).sendTemporaryPasswordEmail(eq("other@classway.test"), password.capture());
@@ -145,21 +134,17 @@ class AdminMemberServiceTest {
     }
 
     @Test
-    void 커밋_후_메일_발송이_실패하면_변경된_비밀번호_상태를_알린다() {
+    void 메일_발송이_실패하면_비밀번호_초기화가_취소된다() {
         User member = user(3, UserRole.ADMIN, UserState.ACTIVE);
         member.setEmail("other@classway.test");
         when(members.findByIdForUpdate(3)).thenReturn(Optional.of(member));
         when(refreshTokens.findByUserId(3)).thenReturn(List.of());
         doThrow(new MailSendException("smtp"))
                 .when(authService).sendTemporaryPasswordEmail(eq("other@classway.test"), anyString());
-        TransactionSynchronizationManager.initSynchronization();
 
-        service.requestPasswordReset(3);
-
-        ResourceConflictException error = assertThrows(ResourceConflictException.class, () ->
-                TransactionSynchronizationManager.getSynchronizations()
-                        .forEach(TransactionSynchronization::afterCommit));
-        assertTrue(error.getMessage().contains("비밀번호는 변경되었지만"));
+        ResourceConflictException error = assertThrows(ResourceConflictException.class,
+                () -> service.requestPasswordReset(3));
+        assertTrue(error.getMessage().contains("비밀번호 초기화가 취소되었습니다"));
     }
 
     @Test
