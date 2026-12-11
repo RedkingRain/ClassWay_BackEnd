@@ -46,8 +46,8 @@ jobs:
           cache: 'gradle'           # Gradle 의존성을 캐시해 빌드 시간 단축
 
       # Step 3. 단위/통합 테스트 실행 (실패 시 이후 빌드·배포 즉시 중단)
-      - name: 테스트 실행
-        run: ./gradlew test --no-daemon
+      - name: 테스트 및 JAR 빌드
+        run: ./gradlew clean build --no-daemon
 
       # Step 4. AWS OIDC 로그인 (영구 키 없이 GitHub Secrets의 Role ARN으로 1시간짜리 임시 권한 획득)
       - name: AWS OIDC 로그인
