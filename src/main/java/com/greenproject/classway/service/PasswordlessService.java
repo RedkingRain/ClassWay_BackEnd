@@ -62,7 +62,7 @@ public class PasswordlessService {
         User user = userRepository.findByEmail(email).orElse(null);
         // 미가입과 미등록을 같은 문구로 막아 가입 여부가 드러나지 않게
         if (user == null || !isRegistered(user)) {
-            throw new InvalidStateException(NOT_REGISTERED);
+            throw new ResourceNotFoundException(NOT_REGISTERED);
         }
         if (user.getStatus() != UserState.ACTIVE) {
             throw new UnauthenticatedException("로그인할 수 없는 계정입니다.");

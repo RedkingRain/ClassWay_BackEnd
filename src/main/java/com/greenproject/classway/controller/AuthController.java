@@ -266,25 +266,21 @@ public class AuthController {
     ) {
         PasswordlessResponse.Result result = passwordlessService.checkResult(flowToken);
         ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+
         if (result.getLogin() != null) {
             response.header(HttpHeaders.SET_COOKIE, refreshCookie(result.getLogin().getRefreshToken(), Duration.ofDays(7)));
-        }
-        // 대기 중이 아니면 끝난 요청이라 흐름 쿠키를 지움
-        if (!"WAITING".equals(result.getStatus())) {
             response.header(HttpHeaders.SET_COOKIE, passwordlessFlowCookie("", Duration.ZERO));
         }
         return response.body(ApiResponse.ok(result));
     }
 
-    @Operation(summary = "Passwordless 로그인 취소 API", description = "휴대폰 앱 승인 요청을 취소하고 흐름 쿠키를 지움")
+    @Operation(summary = "Passwordless 로그인 취소 API", description = "휴대폰 앱 승인 요청을 취소")
     @PostMapping("/passwordless/cancel")
     public ResponseEntity<ApiResponse<Void>> passwordlessCancel(
             @CookieValue(name = PASSWORDLESS_FLOW_COOKIE, required = false) String flowToken
     ) {
         passwordlessService.cancelLogin(flowToken);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, passwordlessFlowCookie("", Duration.ZERO))
-                .body(ApiResponse.ok());
+        return ResponseEntity.ok(ApiResponse.ok());
     }
 
     @Operation(summary = "Passwordless 재설정 인증번호 발송 API", description = "등록된 회원에게만 발송, 아니어도 같은 성공 응답")
