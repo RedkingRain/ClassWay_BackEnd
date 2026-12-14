@@ -15,6 +15,7 @@ import com.greenproject.classway.repository.ClassEntityRepository;
 import com.greenproject.classway.repository.ClassScheduleRepository;
 import com.greenproject.classway.repository.OrderItemRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,7 @@ public class TutorScheduleService {
     private final ClassEntityRepository classEntityRepository;
     private final ClassScheduleRepository classScheduleRepository;
     private final OrderItemRepository orderItemRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public TutorScheduleResponse getSchedules(Integer classId, String email) {
@@ -102,6 +104,11 @@ public class TutorScheduleService {
                 throw new InvalidStateException("같은 회차에 여러 변경을 동시에 적용할 수 없습니다.");
             }
         }
+        for (Integer scheduleId : request.cancelIds()) {
+            if (!changedIds.add(scheduleId)) {
+                throw new InvalidStateException("같은 회차에 여러 변경을 동시에 적용할 수 없습니다.");
+            }
+        }
         for (Integer scheduleId : request.deleteIds()) {
             if (!changedIds.add(scheduleId)) {
                 throw new InvalidStateException("같은 회차에 여러 변경을 동시에 적용할 수 없습니다.");
@@ -111,6 +118,7 @@ public class TutorScheduleService {
         for (TutorScheduleSaveRequest.CapacityChange change : request.capacities()) {
             updateCapacity(classId, change.scheduleId(), email, new TutorScheduleCapacityRequest(change.capacity()));
         }
+        for (Integer scheduleId : request.cancelIds()) cancelSchedule(classId, scheduleId);
         for (Integer scheduleId : request.deleteIds()) deleteSchedule(classId, scheduleId, email);
         classScheduleRepository.flush();
 
@@ -167,6 +175,13 @@ public class TutorScheduleService {
             throw new InvalidStateException("예약이나 주문이 없는 회차만 삭제할 수 있습니다.");
         }
         classScheduleRepository.delete(schedule);
+    }
+
+    private void cancelSchedule(Integer classId, Integer scheduleId) {
+        ClassSchedule schedule = editableSchedule(classId, scheduleId);
+        schedule.setStatus(ScheduleStatus.CANCELED);
+        // 일괄 저장이 모두 성공한 뒤에만 해당 회차의 예약자 전원을 환불한다.
+        eventPublisher.publishEvent(new TutorScheduleCanceledEvent(scheduleId));
     }
 
     private TutorClassDetailResponse requireOfflineClass(Integer classId, String email) {

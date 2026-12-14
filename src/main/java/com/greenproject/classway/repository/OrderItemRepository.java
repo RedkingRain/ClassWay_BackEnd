@@ -33,7 +33,6 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
     @Query("""
             SELECT COUNT(oi) FROM OrderItem oi JOIN oi.schedule s
             WHERE oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
-              AND oi.clazz.status = com.greenproject.classway.global.ClassStatus.STOPPED
               AND s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
             """)
     long countCanceledScheduleRefundPending();
@@ -65,13 +64,18 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
             JOIN FETCH oi.order o
             JOIN FETCH o.user
             JOIN FETCH oi.schedule s
-            WHERE oi.clazz.status = com.greenproject.classway.global.ClassStatus.STOPPED
-              AND oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
+            WHERE oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
               AND s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
               AND (:classId IS NULL OR oi.clazz.classId = :classId)
+              AND (:scheduleId IS NULL OR s.scheduleId = :scheduleId)
             ORDER BY oi.orderItemId
             """)
-    List<OrderItem> findPaidStoppedItems(@Param("classId") Integer classId);
+    List<OrderItem> findPaidCanceledItems(@Param("classId") Integer classId,
+                                          @Param("scheduleId") Integer scheduleId);
+
+    default List<OrderItem> findPaidStoppedItems(Integer classId) {
+        return findPaidCanceledItems(classId, null);
+    }
 
     void deleteByOrderIn(List<Order> orders);
     List<OrderItem> findByOrder(Order order);

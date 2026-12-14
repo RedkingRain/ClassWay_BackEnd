@@ -671,11 +671,11 @@ public class PaymentService {
         return refundOrderInternal(request, false);
     }
 
-    // 관리자 판매 중지로 취소된 오프라인 회차를 위약금 없이 환불한다.
+    // 관리자 판매 중지와 강사 회차 취소는 해당 상품을 위약금 없이 환불한다.
     // 기존 취소 엔진의 토스 멱등키, 예약·정원·결제 상태 반영을 그대로 사용한다.
     @Transactional
-    public RefundResponse refundOrderForAdmin(OrderItem item) {
-        RefundRequest request = new RefundRequest(item.getOrder().getOrderNo(), "클래스 판매 중지에 따른 전액 환불");
+    public RefundResponse refundCanceledSchedule(OrderItem item, String reason) {
+        RefundRequest request = new RefundRequest(item.getOrder().getOrderNo(), reason);
         request.setOrder_item_id(item.getOrderItemId());
         return refundOrderInternal(request, true);
     }
@@ -753,7 +753,7 @@ public class PaymentService {
         for (OrderItem item : targetItemsToRefund) {
             Reservation reservation = reservationRepository.findByOrderItem(item).orElse(null);
             RefundPolicyResult policy = adminForced
-                    ? new RefundPolicyResult(true, 100, "관리자 판매 중지")
+                    ? new RefundPolicyResult(true, 100, request.getReason())
                     : evaluateRefundPolicy(item, payment, reservation);
             if (!policy.refundable()) {
                 throw new InvalidStateException(policy.reason());
