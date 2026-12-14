@@ -242,6 +242,10 @@ public class AuthService {
             userRepository.save(user);
         }
 
+        if (Boolean.TRUE.equals(user.getPasswordlessEnabled())) {
+            throw new ResourceConflictException("Passwordless로 로그인해 주세요.");
+        }
+
         return issueTokens(user);
     }
 
