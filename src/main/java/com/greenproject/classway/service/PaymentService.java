@@ -253,20 +253,12 @@ public class PaymentService {
             return buildCompletedResponseFromDb(order, payment, orderItems);
         }
 
-        // [멱등성 방어] 이미 정원 초과로 자동 취소(또는 자동 취소 진행 중)된 주문인 경우
-        // 정원 초과 자동 취소 진행 상태(RESERVATION_FAILED / AUTO_CANCEL_RETRY_NEEDED) 확인 및 재시도
+        // 예약 확정에 실패한 주문은 결제 승인 대신 미완료 취소만 재시도한다.
         if ("RESERVATION_FAILED".equals(payment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
             if ("AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
                 retryPendingAutoCancel(payment);
             }
-            boolean isCanceled = payment.getStatus() == PaymentStatus.CANCELED;
-            return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
-                    .amount(order.getFinalAmount())
-                    .status("RESERVATION_FAILED")
-                    .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
-                    .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
-                    .build();
+            return buildReservationFailedResponse(order, payment, "예약을 확정하지 못했습니다.");
         }
 
         // [사전 검증] DB 서버 시간 기준 10분 유효시간 만료 여부 확인
@@ -394,16 +386,9 @@ public class PaymentService {
                 return buildCompletedResponseFromDb(lockedOrder, lockedPayment, existingItems);
             }
 
-            // [멱등성 방어 2] 먼저 락을 잡은 스레드가 정원 초과로 이미 자동 취소 처리했다면 즉시 RESERVATION_FAILED 응답 반환
+            // [멱등성 방어 2] 앞선 요청에서 예약 확정에 실패했다면 저장된 결제 취소 상태를 반환한다.
             if ("RESERVATION_FAILED".equals(lockedPayment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(lockedPayment.getFailReason())) {
-                boolean isCanceled = lockedPayment.getStatus() == PaymentStatus.CANCELED;
-                return ConfirmResponse.builder()
-                        .orderNo(lockedOrder.getOrderNo())
-                        .amount(lockedOrder.getFinalAmount())
-                        .status("RESERVATION_FAILED")
-                        .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
-                        .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
-                        .build();
+                return buildReservationFailedResponse(lockedOrder, lockedPayment, "예약을 확정하지 못했습니다.");
             }
 
             List<OrderItem> orderItems = orderItemRepository.findByOrder(lockedOrder);
@@ -423,13 +408,8 @@ public class PaymentService {
                     lockedPayment.setStatus(isCancelDone ? PaymentStatus.CANCELED : PaymentStatus.DONE);
                     lockedPayment.setFailReason(isCancelDone ? "RESERVATION_FAILED" : "AUTO_CANCEL_RETRY_NEEDED");
                     paymentRepository.save(lockedPayment);
-                    return ConfirmResponse.builder()
-                            .orderNo(lockedOrder.getOrderNo())
-                            .amount(lockedOrder.getFinalAmount())
-                            .status("RESERVATION_FAILED")
-                            .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
-                            .message("판매 중지된 클래스가 있어 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
-                            .build();
+                    return buildReservationFailedResponse(lockedOrder, lockedPayment,
+                            "판매 중지된 클래스가 있어 예약을 확정하지 못했습니다.");
                 }
             }
 
@@ -477,13 +457,8 @@ public class PaymentService {
                         }
                         paymentRepository.save(lockedPayment);
 
-                        return ConfirmResponse.builder()
-                                .orderNo(lockedOrder.getOrderNo())
-                                .amount(lockedOrder.getFinalAmount())
-                                .status("RESERVATION_FAILED")
-                                .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
-                                .message(reason + " 때문에 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
-                                .build();
+                        return buildReservationFailedResponse(lockedOrder, lockedPayment,
+                                reason + " 때문에 예약을 확정하지 못했습니다.");
                     }
                 }
             }
@@ -580,19 +555,12 @@ public class PaymentService {
             return buildCompletedResponseFromDb(order, payment, orderItems);
         }
 
-        // 정원 초과 자동 취소 진행 상태(RESERVATION_FAILED / AUTO_CANCEL_RETRY_NEEDED) 확인 및 재시도
+        // 예약 확정 실패 후 미완료 취소만 재시도한다.
         if ("RESERVATION_FAILED".equals(payment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
             if ("AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
                 retryPendingAutoCancel(payment);
             }
-            boolean isCanceled = payment.getStatus() == PaymentStatus.CANCELED;
-            return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
-                    .amount(order.getFinalAmount())
-                    .status("RESERVATION_FAILED")
-                    .cancelStatus(isCanceled ? "취소 완료" : "취소 진행 중")
-                    .message("정원 초과로 예약을 확정하지 못해 자동 취소되었습니다.")
-                    .build();
+            return buildReservationFailedResponse(order, payment, "예약을 확정하지 못했습니다.");
         }
 
         if (order.getStatus() == OrderStatus.EXPIRED) {
@@ -1270,6 +1238,20 @@ public class PaymentService {
         return (orderItems.size() > 1)
                 ? orderItems.get(0).getClassTitle() + " 외 " + (orderItems.size() - 1) + "건"
                 : orderItems.get(0).getClassTitle();
+    }
+
+    private ConfirmResponse buildReservationFailedResponse(Order order, Payment payment, String failureMessage) {
+        boolean canceled = payment.getStatus() == PaymentStatus.CANCELED;
+        String cancelMessage = canceled
+                ? "결제가 취소되었습니다."
+                : "결제 취소를 처리 중입니다. 잠시 후 결제 내역을 확인해 주세요.";
+        return ConfirmResponse.builder()
+                .orderNo(order.getOrderNo())
+                .amount(order.getFinalAmount())
+                .status("RESERVATION_FAILED")
+                .cancelStatus(canceled ? "취소 완료" : "취소 진행 중")
+                .message(failureMessage + " " + cancelMessage)
+                .build();
     }
 
     /**
