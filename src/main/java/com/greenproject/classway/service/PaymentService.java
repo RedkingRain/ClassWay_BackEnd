@@ -156,6 +156,9 @@ public class PaymentService {
                         .filter((s) -> s.getClazz().getClassId().equals(clazz.getClassId()))
                         .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
 
+                if (!schedule.getStartAt().isAfter(LocalDateTime.now(KST))) {
+                    throw new InvalidStateException("이미 시작된 회차입니다.");
+                }
                 if (schedule.getStatus() != ScheduleStatus.OPEN) {
                     throw new InvalidStateException("구매할 수 없는 클래스가 존재합니다.");
                 }
@@ -277,6 +280,11 @@ public class PaymentService {
                     .errorCode("ORDER_EXPIRED")
                     .errorMessage("결제 유효시간(10분)이 만료되었습니다. 다시 시도해 주세요.")
                     .build();
+        }
+
+        // 준비 시점에는 열려 있었어도 수업 시작 후에는 승인 요청을 보내지 않는다.
+        if (orderItemRepository.existsByOrderAndSchedule_StartAtLessThanEqual(order, LocalDateTime.now(KST))) {
+            throw new InvalidStateException("이미 시작된 회차입니다.");
         }
 
         // 주문 준비 뒤 관리자가 판매를 중지했으면 토스 승인 전에 차단한다.
@@ -438,11 +446,13 @@ public class PaymentService {
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
                     int added = addedBySchedule.getOrDefault(scheduleId, 0) + item.getQuantity();
                     addedBySchedule.put(scheduleId, added);
-                    if (currentReserved + added > schedule.getCapacity()) {
-                        // 정원 초과! 즉시 토스 자동 취소 호출 (cancels.cancelStatus == DONE 확인 및 미완료 시 최대 2회 즉시 재호출)
-                        log.error("[PaymentConfirm] 정원 초과 감지 -> 자동 결제 취소 실행: orderNo={}", lockedOrder.getOrderNo());
+                    // 결제사 응답을 기다리는 사이 수업이 시작되면 정원 초과와 동일하게 승인액을 취소한다.
+                    boolean started = !schedule.getStartAt().isAfter(LocalDateTime.now(KST));
+                    if (started || currentReserved + added > schedule.getCapacity()) {
+                        String reason = started ? "수업 시작" : "정원 초과";
+                        log.warn("[PaymentConfirm] {}에 따른 결제 자동 취소: orderNo={}", reason, lockedOrder.getOrderNo());
                         boolean isCancelDone = tryAutoCancelTossPayment(
-                                paymentKey, "정원 초과로 인한 예약 확정 실패 자동 환불", 2
+                                paymentKey, reason + "에 따른 예약 확정 실패 자동 환불", 2
                         );
 
                         // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
@@ -470,7 +480,7 @@ public class PaymentService {
                                 .amount(lockedOrder.getFinalAmount())
                                 .status("RESERVATION_FAILED")
                                 .cancelStatus(isCancelDone ? "취소 완료" : "취소 진행 중")
-                                .message("결제는 승인되었지만 정원 초과로 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
+                                .message(reason + " 때문에 예약을 확정하지 못했습니다. 결제 금액은 자동으로 취소됩니다.")
                                 .build();
                     }
                 }
