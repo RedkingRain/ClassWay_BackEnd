@@ -40,6 +40,8 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
 
     boolean existsBySchedule_ScheduleId(Integer scheduleId);
 
+    boolean existsByOrderAndSchedule_StartAtLessThanEqual(Order order, java.time.LocalDateTime now);
+
     interface UpcomingReservationCount {
         Integer getClassId();
         Long getReservationCount();
