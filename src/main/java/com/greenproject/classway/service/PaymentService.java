@@ -368,11 +368,11 @@ public class PaymentService {
     public ConfirmResponse completeReservationInTx(Order order, Payment payment, String paymentKey, TossApproveResponse tossResponse) {
         return executeInNewTransaction(() -> {
             // 관리자 판매 중지와 락 순서를 맞춘다: 클래스 행을 먼저, 주문 행을 나중에 잠근다.
-            Map<Integer, ClassEntity> lockedClasses = new HashMap<>();
+            Map<Integer, String> lockedStatuses = new HashMap<>();
             orderItemRepository.findByOrder(order).stream()
                     .map(item -> item.getClazz().getClassId()).distinct().sorted()
-                    .forEach(classId -> lockedClasses.put(classId,
-                            classEntityRepository.findByIdWithLock(classId)
+                    .forEach(classId -> lockedStatuses.put(classId,
+                            classEntityRepository.findStatusForUpdate(classId)
                                     .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."))));
             // 독립 트랜잭션 내부에서 Order 행에 비관적 락을 걸고 DB의 최신 상태를 다시 조회 (동시 중복 요청 직렬화)
             Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo())
@@ -403,8 +403,8 @@ public class PaymentService {
 
             // 토스 승인과 동시에 판매 중지가 일어날 수 있으므로 클래스 행을 잠그고 다시 확인한다.
             for (OrderItem item : orderItems) {
-                ClassEntity currentClass = lockedClasses.get(item.getClazz().getClassId());
-                if (currentClass.getStatus() != ClassStatus.PUBLISHED) {
+                String status = lockedStatuses.get(item.getClazz().getClassId());
+                if (!ClassStatus.PUBLISHED.name().equals(status)) {
                     boolean isCancelDone = tryAutoCancelTossPayment(
                             paymentKey, "판매 중지로 인한 결제 자동 환불", 2);
                     lockedOrder.setStatus(OrderStatus.CANCELED);
