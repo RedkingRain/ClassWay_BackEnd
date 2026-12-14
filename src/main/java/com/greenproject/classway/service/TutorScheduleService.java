@@ -16,6 +16,7 @@ import com.greenproject.classway.repository.ClassScheduleRepository;
 import com.greenproject.classway.repository.OrderItemRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -49,7 +50,8 @@ public class TutorScheduleService {
                 detail.getAddress(), detail.getStatus(), schedules);
     }
 
-    @Transactional
+    // 강의 잠금을 기다리는 동안 다른 요청이 등록한 회차도 중복 검사에 포함한다.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public int createSchedules(Integer classId, String email, TutorScheduleCreateRequest request) {
         requireEditableClass(classId, email);
         LocalDate startDate = request.startDate();
@@ -91,7 +93,7 @@ public class TutorScheduleService {
         return created.size();
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void saveChanges(Integer classId, String email, TutorScheduleSaveRequest request) {
         ClassEntity clazz = requireEditableClass(classId, email);
         Set<Integer> changedIds = new HashSet<>();
