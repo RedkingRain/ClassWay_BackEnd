@@ -128,7 +128,12 @@ public class PasswordlessService {
         if (claims == null) {
             return;
         }
-        callServingApi(HttpMethod.POST, "/cancel", sessionParams(claims));
+        PasswordlessServingResponse response = callServingApi(HttpMethod.POST, "/cancel", sessionParams(claims));
+        // 이미 만료된 요청은 취소할 것이 없어서 성공으로 봄
+        boolean isExpired = response != null && EXPIRED_CODE.equals(response.getCode());
+        if (!isSuccess(response) && !isExpired) {
+            throw new InvalidStateException(SERVER_ERROR);
+        }
     }
 
     @Transactional(readOnly = true)
