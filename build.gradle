@@ -52,7 +52,7 @@ dependencies {
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1'
 
 	// 강의 본문 HTML 정화 (허용한 태그만 남김)
-	implementation 'org.jsoup:jsoup:1.18.3'
+	implementation 'org.jsoup:jsoup:1.23.2'
 
 	// ALB 헬스 체크용 /actuator/health
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
@@ -60,6 +60,9 @@ dependencies {
 	// AWS S3 (운영 파일 저장소)
 	implementation platform('software.amazon.awssdk:bom:2.29.0')
 	implementation 'software.amazon.awssdk:s3'
+
+	// 테스트용 인메모리 DB
+	testImplementation 'com.h2database:h2'
 }
 
 tasks.named('test') {

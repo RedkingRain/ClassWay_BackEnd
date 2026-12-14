@@ -218,6 +218,9 @@ public class TutorClassService {
         // [2단계] 카테고리 조회
         Category category = categoryRepository.findById(request.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 카테고리입니다."));
+        if (!Boolean.TRUE.equals(category.getIsActive())) {
+            throw new InvalidStateException("현재 사용할 수 없는 카테고리입니다.");
+        }
 
         // [3단계] 배너 이미지 필수 및 형식(JPG, PNG, 5MB 이하) 검증
         MultipartFile bannerFile = request.getBannerImage();
@@ -553,6 +556,9 @@ public class TutorClassService {
         if (status == ClassStatus.DRAFT) {
             Category category = categoryRepository.findById(request.getCategoryId())
                     .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 카테고리입니다."));
+            if (!Boolean.TRUE.equals(category.getIsActive())) {
+                throw new InvalidStateException("현재 사용할 수 없는 카테고리입니다.");
+            }
             clazz.setClassType(request.getClassType());
             clazz.setTitle(request.getTitle().trim());
             clazz.setCategory(category);

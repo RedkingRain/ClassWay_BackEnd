@@ -15,6 +15,29 @@ import java.util.List;
 
 @Repository
 public interface OrderItemRepository extends JpaRepository<OrderItem, Integer> {
+    @Query("""
+            SELECT oi, p.approvedAt FROM OrderItem oi
+            JOIN FETCH oi.clazz c JOIN FETCH c.tutor JOIN FETCH c.category
+            JOIN FETCH oi.order
+            JOIN Payment p ON p.order = oi.order
+            WHERE p.approvedAt >= :from AND p.approvedAt < :to
+              AND p.status IN (com.greenproject.classway.global.PaymentStatus.DONE,
+                               com.greenproject.classway.global.PaymentStatus.PARTIAL_CANCELED,
+                               com.greenproject.classway.global.PaymentStatus.CANCELED)
+              AND oi.status IN (com.greenproject.classway.global.OrderItemStatus.PAID,
+                                com.greenproject.classway.global.OrderItemStatus.REFUNDED)
+            """)
+    List<Object[]> findPaidForStatistics(@Param("from") java.time.LocalDateTime from,
+                                        @Param("to") java.time.LocalDateTime to);
+
+    @Query("""
+            SELECT COUNT(oi) FROM OrderItem oi JOIN oi.schedule s
+            WHERE oi.status = com.greenproject.classway.global.OrderItemStatus.PAID
+              AND oi.clazz.status = com.greenproject.classway.global.ClassStatus.STOPPED
+              AND s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
+            """)
+    long countCanceledScheduleRefundPending();
+
     boolean existsBySchedule_ScheduleId(Integer scheduleId);
 
     interface UpcomingReservationCount {

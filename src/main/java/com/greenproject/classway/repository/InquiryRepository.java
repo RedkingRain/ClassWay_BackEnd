@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface InquiryRepository extends JpaRepository<Inquiry, Integer> {
+    Optional<Inquiry> findFirstByStatusAndIsDeletedFalseOrderByCreatedAtAsc(InquiryStatus status);
 
     // 삭제되지 않은 문의의 상태별 건수 조회 (전체/답변 대기/답변 완료)
     @Query("SELECT i.status, COUNT(i) FROM Inquiry i WHERE i.isDeleted = false GROUP BY i.status")

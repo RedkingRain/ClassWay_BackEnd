@@ -12,6 +12,13 @@ import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Integer> {
+    long countByStatus(com.greenproject.classway.global.UserState status);
+    long countByStatusAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+            com.greenproject.classway.global.UserState status, java.time.LocalDateTime from,
+            java.time.LocalDateTime to);
+    long countByStatusAndRole(com.greenproject.classway.global.UserState status,
+                              com.greenproject.classway.global.UserRole role);
+
     Optional<User> findByEmail(String email);
     Optional<User> findById(int userId);
     List<User> findByNameAndPhone(String name, String phone);

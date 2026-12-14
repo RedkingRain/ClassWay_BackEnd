@@ -7,7 +7,7 @@ WORKDIR /app
 
 # Alpine 기본 이미지에 없는 타임존 데이터를 설치해 로그/스케줄러 기준 시간을 KST로 고정
 ENV TZ=Asia/Seoul
-RUN apk add --no-cache tzdata
+RUN apk update && apk upgrade --no-cache && apk add --no-cache tzdata
 
 # 실행 가능한 Fat JAR만 복사 (*-plain.jar는 .dockerignore에서 제외됨)
 COPY build/libs/*-SNAPSHOT.jar app.jar
