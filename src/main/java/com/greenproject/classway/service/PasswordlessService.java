@@ -1,5 +1,10 @@
 package com.greenproject.classway.service;
 
+import com.greenproject.classway.entity.AccessTokenBlacklist;
+import com.greenproject.classway.repository.AccessTokenBlacklistRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import com.greenproject.classway.dto.EmailVerifyRequest;
 import com.greenproject.classway.dto.PasswordlessResponse;
 import com.greenproject.classway.dto.PasswordlessServingResponse;
@@ -43,6 +48,7 @@ public class PasswordlessService {
 
     private final UserRepository userRepository;
     private final EmailVerificationRepository emailVerificationRepository;
+    private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
     private final AuthService authService;
     private final JwtTokenProvider tokenProvider;
     private final RestClient restClient = createRestClient();
@@ -119,7 +125,19 @@ public class PasswordlessService {
         if (user.getStatus() != UserState.ACTIVE || !isRegistered(user)) {
             throw new UnauthenticatedException("로그인할 수 없는 계정입니다.");
         }
+        useFlowToken(flowToken, claims);
         return new PasswordlessResponse.Result("APPROVED", authService.issueTokens(user));
+    }
+
+    private void useFlowToken(String flowToken, Claims claims) {
+        AccessTokenBlacklist usedToken = new AccessTokenBlacklist();
+        usedToken.setToken(flowToken);
+        usedToken.setExpirationDatetime(LocalDateTime.ofInstant(claims.getExpiration().toInstant(), ZoneId.systemDefault()));
+        try {
+            accessTokenBlacklistRepository.save(usedToken);
+        } catch (DataIntegrityViolationException e) {
+            throw new UnauthenticatedException("이미 사용한 인증입니다. 다시 시도해 주세요.");
+        }
     }
 
     // 로그인 취소
