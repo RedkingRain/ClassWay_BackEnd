@@ -446,16 +446,18 @@ public class PaymentService {
                     int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
                     int added = addedBySchedule.getOrDefault(scheduleId, 0) + item.getQuantity();
                     addedBySchedule.put(scheduleId, added);
-                    // 결제사 응답을 기다리는 사이 수업이 시작되면 정원 초과와 동일하게 승인액을 취소한다.
-                    boolean started = !schedule.getStartAt().isAfter(LocalDateTime.now(KST));
-                    if (started || currentReserved + added > schedule.getCapacity()) {
-                        String reason = started ? "수업 시작" : "정원 초과";
+                    // 승인 대기 중 시작 또는 취소된 회차에도 좌석을 배정하지 않는다.
+                    boolean closed = schedule.getStatus() == ScheduleStatus.CANCELED
+                            || schedule.getStatus() == ScheduleStatus.DONE
+                            || !schedule.getStartAt().isAfter(LocalDateTime.now(KST));
+                    if (closed || currentReserved + added > schedule.getCapacity()) {
+                        String reason = closed ? "회차 마감" : "정원 초과";
                         log.warn("[PaymentConfirm] {}에 따른 결제 자동 취소: orderNo={}", reason, lockedOrder.getOrderNo());
                         boolean isCancelDone = tryAutoCancelTossPayment(
                                 paymentKey, reason + "에 따른 예약 확정 실패 자동 환불", 2
                         );
 
-                        // 대기 주문, 주문 상품, 결제 상태를 각각 CANCELED / ABORTED로 일괄 변경
+                        // 주문과 상품은 취소하고, 결제는 승인 취소 성공 여부에 맞춰 갱신한다.
                         lockedOrder.setStatus(OrderStatus.CANCELED);
                         orderRepository.save(lockedOrder);
 
