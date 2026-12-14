@@ -847,15 +847,7 @@ public class PaymentService {
             }
 
             if (item.getSchedule() != null) {
-                ClassSchedule schedule = classScheduleRepository.findByIdWithLock(item.getSchedule().getScheduleId()).orElse(null);
-                if (schedule != null) {
-                    int currentReserved = schedule.getReservedCount() != null ? schedule.getReservedCount() : 0;
-                    schedule.setReservedCount(Math.max(0, currentReserved - item.getQuantity()));
-                    if (schedule.getStatus() == ScheduleStatus.FULL && schedule.getReservedCount() < schedule.getCapacity()) {
-                        schedule.setStatus(ScheduleStatus.OPEN);
-                    }
-                    classScheduleRepository.save(schedule);
-                }
+                classScheduleRepository.releaseSeats(item.getSchedule().getScheduleId(), item.getQuantity());
             }
 
             // Refund 엔티티 이력 생성 및 저장
