@@ -5,6 +5,7 @@ import com.greenproject.classway.global.ScheduleStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -43,6 +44,28 @@ public interface ClassScheduleRepository extends JpaRepository<ClassSchedule, In
             @Param("classId") Integer classId,
             @Param("now") LocalDateTime now,
             @Param("statuses") List<ScheduleStatus> statuses);
+
+    // 판매 중지는 인원을 덮어쓰지 않고, 환불은 취소된 회차를 다시 열지 않는다.
+    @Modifying
+    @Query("""
+            UPDATE ClassSchedule s SET s.status = com.greenproject.classway.global.ScheduleStatus.CANCELED
+            WHERE s.clazz.classId = :classId AND s.startAt > :now
+              AND s.status IN (com.greenproject.classway.global.ScheduleStatus.OPEN,
+                               com.greenproject.classway.global.ScheduleStatus.FULL)
+            """)
+    int cancelUpcomingSchedules(@Param("classId") Integer classId, @Param("now") LocalDateTime now);
+
+    @Modifying
+    @Query("""
+            UPDATE ClassSchedule s
+            SET s.status = CASE WHEN s.status = com.greenproject.classway.global.ScheduleStatus.FULL
+                                     AND s.reservedCount - :quantity < s.capacity
+                                THEN com.greenproject.classway.global.ScheduleStatus.OPEN ELSE s.status END,
+                s.reservedCount = CASE WHEN s.reservedCount >= :quantity
+                                       THEN s.reservedCount - :quantity ELSE 0 END
+            WHERE s.scheduleId = :scheduleId
+            """)
+    int releaseSeats(@Param("scheduleId") Integer scheduleId, @Param("quantity") int quantity);
 
     // 오프라인 회차 집계용 프로젝션 인터페이스
     interface OfflineSummaryProjection {

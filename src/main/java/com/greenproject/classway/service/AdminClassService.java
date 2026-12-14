@@ -3,7 +3,6 @@ package com.greenproject.classway.service;
 import com.greenproject.classway.dto.AdminClassResponse;
 import com.greenproject.classway.dto.AdminClassStatusRequest;
 import com.greenproject.classway.entity.ClassEntity;
-import com.greenproject.classway.entity.ClassSchedule;
 import com.greenproject.classway.entity.User;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.InvalidStateException;
@@ -12,7 +11,6 @@ import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.global.AlarmType;
 import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ClassType;
-import com.greenproject.classway.global.ScheduleStatus;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
@@ -35,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Service
 @RequiredArgsConstructor
@@ -112,9 +111,7 @@ public class AdminClassService {
         }
 
         if (to == ClassStatus.STOPPED && clazz.getClassType() == ClassType.OFFLINE) {
-            List<ClassSchedule> schedules = classScheduleRepository.findUpcomingSchedules(
-                    classId, LocalDateTime.now(), List.of(ScheduleStatus.OPEN, ScheduleStatus.FULL));
-            schedules.forEach(schedule -> schedule.setStatus(ScheduleStatus.CANCELED));
+            classScheduleRepository.cancelUpcomingSchedules(classId, LocalDateTime.now(ZoneId.of("Asia/Seoul")));
             eventPublisher.publishEvent(new AdminClassStoppedEvent(classId));
         }
 
