@@ -109,6 +109,10 @@ public interface ClassEntityRepository extends JpaRepository<ClassEntity, Intege
     @Query("SELECT c.wishCount FROM ClassEntity c WHERE c.classId = :classId")
     Integer findWishCount(@Param("classId") Integer classId);
 
+    // 승인 대기 전에 영속성 컨텍스트가 읽은 값 대신 잠금 시점의 판매 상태를 사용한다.
+    @Query(value = "SELECT status FROM classes WHERE class_id = :classId FOR UPDATE", nativeQuery = true)
+    Optional<String> findStatusForUpdate(@Param("classId") Integer classId);
+
     // 지금 상태가 fromStatus일 때만 바꿈: 동시에 눌러도 한 번만 성공하고, 같은 줄의 제목, 가격 같은 다른 칸은 건드리지 않음
     @Modifying
     @Query("UPDATE ClassEntity c SET c.status = :toStatus WHERE c.classId = :classId AND c.status = :fromStatus")
