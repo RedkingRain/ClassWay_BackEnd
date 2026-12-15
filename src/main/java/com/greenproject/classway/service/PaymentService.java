@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.greenproject.classway.dto.PaymentDto.*;
 import com.greenproject.classway.entity.*;
 import com.greenproject.classway.exceptions.InvalidStateException;
+import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.global.*;
 import com.greenproject.classway.repository.*;
@@ -133,6 +134,8 @@ public class PaymentService {
         String firstClassTitle = null;
         // 한 주문에 같은 일정이 여러 번 들어 있으면, 인원을 모두 더해서 정원을 넘는지 확인하려고 일정별 인원을 모아 둠
         Map<Integer, Integer> requestedBySchedule = new HashMap<>();
+        // 같은 주문 안에 동일 온라인 클래스를 중복으로 담지 못하게 검사
+        Set<Integer> requestedOnlineClassIds = new HashSet<>();
 
         // TSID 기반 고유 주문번호 생성 및 10분 유효 대기 주문 엔티티 초기화
         String orderNo = TsidUtil.generateOrderNo();
@@ -157,7 +160,18 @@ public class PaymentService {
             }
 
             ClassSchedule schedule = null;
-            if (clazz.getClassType() == ClassType.OFFLINE) {
+            if (clazz.getClassType() == ClassType.ONLINE) {
+                if (itemReq.getQuantity() == null || itemReq.getQuantity() != 1) {
+                    throw new InvalidStateException("온라인 클래스는 1개만 구매할 수 있습니다.");
+                }
+                if (!requestedOnlineClassIds.add(clazz.getClassId())) {
+                    throw new InvalidStateException("동일한 온라인 클래스는 한 번에 1개만 구매할 수 있습니다.");
+                }
+                if (reservationRepository.existsByUser_EmailAndClazz_ClassIdAndStatus(
+                        user.getEmail(), clazz.getClassId(), ReservationStatus.RESERVED)) {
+                    throw new ResourceConflictException("이미 수강 중인 클래스입니다.");
+                }
+            } else if (clazz.getClassType() == ClassType.OFFLINE) {
                 if (itemReq.getScheduleId() == null) {
                     throw new InvalidStateException("오프라인 클래스는 일정을 선택해야 합니다.");
                 }
@@ -381,8 +395,20 @@ public class PaymentService {
                 if (errResp.getFailure() != null) {
                     errorCode = errResp.getFailure().getCode();
                     errorMessage = errResp.getFailure().getMessage();
+                } else if (errResp.getCode() != null) {
+                    errorCode = errResp.getCode();
+                    if (errResp.getMessage() != null) {
+                        errorMessage = errResp.getMessage();
+                    }
                 }
             } catch (Exception ignored) {}
+
+            if ("ALREADY_PROCESSED_PAYMENT".equalsIgnoreCase(errorCode)) {
+                TossApproveResponse checkResponse = fetchTossPaymentSingle(order.getOrderNo());
+                if (checkResponse != null && "DONE".equalsIgnoreCase(checkResponse.getStatus())) {
+                    return completeReservationInTx(order, payment, request.getPaymentKey(), checkResponse);
+                }
+            }
 
             if ("EXCEED_MAX_AUTH_TIME".equalsIgnoreCase(errorCode)) {
                 handleOrderExpired(order, payment);
@@ -415,6 +441,17 @@ public class PaymentService {
 
             // 조회도 불가한 경우: IN_PROGRESS 유지
             handlePaymentInProgress(payment, request.getPaymentKey());
+            return ConfirmResponse.builder()
+                    .orderNo(order.getOrderNo())
+                    .amount(order.getFinalAmount())
+                    .status("PROCESSING")
+                    .paymentStatus("처리 중")
+                    .message("결제가 처리 중입니다. 잠시 후 상태를 다시 확인해 주세요.")
+                    .build();
+
+        } catch (RuntimeException e) {
+            // CASE 4: 토스 승인 이후 DB 확정 처리 중 예기치 못한 예외 -> FAILED로 덮지 않고 PROCESSING 유지
+            log.error("[PaymentConfirm] 승인 후 확정 처리 중 예외 발생 -> PROCESSING 유지: orderNo={}", order.getOrderNo(), e);
             return ConfirmResponse.builder()
                     .orderNo(order.getOrderNo())
                     .amount(order.getFinalAmount())

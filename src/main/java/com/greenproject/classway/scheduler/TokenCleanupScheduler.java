@@ -4,6 +4,7 @@ import com.greenproject.classway.repository.AccessTokenBlacklistRepository;
 import com.greenproject.classway.repository.RefreshTokenRepository;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,7 @@ public class TokenCleanupScheduler {
     // 메일 오전 3시에 만료된 블랙 리스트의 엑세스 토큰과 만료된 리프레시 토큰을 삭제하는 스케줄러
     @Transactional
     @Scheduled(cron = "0 0 3 * * *", zone = "Asia/Seoul")
+    @SchedulerLock(name = "TokenCleanupScheduler_cleanTokens", lockAtLeastFor = "1m", lockAtMostFor = "10m")
     public void cleanTokens() {
         LocalDateTime now = LocalDateTime.now();
         log.warn("토큰 정리 스케쥴러가 실행됩니다. 실행 시작 시간 : {}", now);
