@@ -8,8 +8,24 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
 
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      shedlock:
+        patterns:
+          - "net.javacrumbs.shedlock:*"
+      aws-sdk:
+        patterns:
+          - "software.amazon.awssdk:*"
+      jjwt:
+        patterns:
+          - "io.jsonwebtoken:*"
+    ignore:
+      # jjwt 0.12+ 부터 API 변경(Breaking Change)이 있어 코드 마이그레이션 전까지 제외
+      - dependency-name: "io.jsonwebtoken:*"
+        versions: [">= 0.12.0"]
