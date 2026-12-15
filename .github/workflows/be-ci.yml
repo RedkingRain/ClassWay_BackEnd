@@ -1,0 +1,37 @@
+# =====================================================================
+# ClassWay BackEnd PR 검증 워크플로우
+# - develop, main 브랜치로 PR 생성/업데이트 시 자동 실행됩니다.
+# - 테스트 및 빌드가 실패하면 PR 머지 게이트에서 차단할 수 있습니다.
+# =====================================================================
+name: BE PR Check
+
+on:
+  pull_request:
+    branches: [ develop, main ]
+
+concurrency:
+  group: be-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: JDK 21 준비 (Temurin)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: 테스트 및 JAR 빌드
+        run: |
+          chmod +x gradlew
+          ./gradlew clean build --no-daemon

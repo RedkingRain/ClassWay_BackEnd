@@ -1,2 +1,7 @@
+# 사유: 단위/통합 테스트 전용 더미 설정값 (운영 시크릿과 무관, 운영 환경은 ECS 환경변수 사용)
+# 검토자: ClassWay DevSecOps / 검토일: 2026-12-15 / 만료: 테스트 설정 분리 또는 구조 변경 시 재검토
 c6c0e4cc283a82d748dbb5984ef86704876b2f8f:src/test/resources/application.properties:generic-api-key:7
+
+# 사유: 보안 강화 테스트 코드 내 더미 JWT 서명/검증용 테스트 리터럴 (운영 키 아님)
+# 검토자: ClassWay DevSecOps / 검토일: 2026-12-15 / 만료: 해당 테스트 리팩토링 시 재검토
 0c5b7e7e37f99d46ae21c5ad845adbefce3e744b:src/test/java/com/greenproject/classway/service/P1P2SecurityHardeningTest.java:generic-api-key:104
