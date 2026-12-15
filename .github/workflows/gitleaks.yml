@@ -36,7 +36,7 @@ jobs:
 
       # Step 2. Gitleaks 실행 (Git 커밋/변경 내역 전체에서 비밀키 패턴 탐색)
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           # GitHub가 자동으로 발급하는 실행용 토큰 (PR 코멘트/커밋 상태 보고 및 API 조회에 사용)
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
