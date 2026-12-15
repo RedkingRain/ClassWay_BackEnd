@@ -84,7 +84,7 @@ jobs:
 
       # Step 7. AWS OIDC 로그인 (영구 키 없이 GitHub Secrets의 Role ARN으로 1시간짜리 임시 권한 획득)
       - name: AWS OIDC 로그인
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
