@@ -27,12 +27,18 @@ class DiscordAlertServiceTest {
     private HttpServer server;
     private int[] statuses;
     private String lastBody;
+    private String lastQuery;
+    private String retryAfter;
 
     @BeforeEach
     void startFakeDiscord() throws IOException {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/", exchange -> {
             lastBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            lastQuery = exchange.getRequestURI().getQuery();
+            if (retryAfter != null) {
+                exchange.getResponseHeaders().add("Retry-After", retryAfter);
+            }
             exchange.sendResponseHeaders(statuses[calls.getAndIncrement()], -1);
             exchange.close();
         });
@@ -53,6 +59,7 @@ class DiscordAlertServiceTest {
         assertThat(service.send("CPU", EMBED)).isTrue();
         assertThat(calls.get()).isEqualTo(3);
         assertThat(lastBody).isEqualTo("{\"embeds\":[{\"title\":\"테스트\"}]}");
+        assertThat(lastQuery).isEqualTo("wait=true");
     }
 
     @Test
@@ -64,11 +71,59 @@ class DiscordAlertServiceTest {
     }
 
     @Test
+    @DisplayName("디스코드가 오래(60초) 기다리라고 하면 이번 전송은 포기")
+    void giveUpWhenRetryAfterTooLong() {
+        statuses = new int[]{429};
+        retryAfter = "60";
+        assertThat(service.send("CPU", EMBED)).isFalse();
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("기다리라고 한 시간 동안은 다른 알람도 디스코드에 보내지 않음")
+    void holdOtherAlarmsWhileRateLimited() {
+        statuses = new int[]{429};
+        retryAfter = "65";
+        assertThat(service.send("CPU", EMBED)).isFalse();
+        assertThat(service.send("5XX", EMBED)).isFalse();
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("웹훅 주소에 wait가 있어도 wait=true 하나로 바꿈")
+    void replaceWaitParam() {
+        statuses = new int[]{200};
+        ReflectionTestUtils.setField(service, "webhookUrl",
+                "http://localhost:" + server.getAddress().getPort() + "/webhooks/1/secret-token?wait=false");
+        assertThat(service.send("CPU", EMBED)).isTrue();
+        assertThat(lastQuery).isEqualTo("wait=true");
+    }
+
+    @Test
+    @DisplayName("웹훅 토큰이 틀리면(401) 알람을 멈춤")
+    void stopWhenUnauthorized() {
+        statuses = new int[]{401};
+        assertThat(service.send("CPU", EMBED)).isFalse();
+        assertThat(service.send("CPU", EMBED)).isFalse();
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(service.isEnabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("비동기 전송도 성공 여부를 돌려줌")
+    void sendAsyncReturnsResult() throws Exception {
+        statuses = new int[]{200};
+        assertThat(service.sendAsync("CPU", EMBED).get()).isTrue();
+    }
+
+    @Test
     @DisplayName("잘못된 주소(404)는 다시 보내지 않음")
     void noRetryWhenNotFound() {
         statuses = new int[]{404};
         assertThat(service.send("CPU", EMBED)).isFalse();
+        assertThat(service.send("5XX", EMBED)).isFalse();
         assertThat(calls.get()).isEqualTo(1);
+        assertThat(service.isEnabled()).isFalse();
     }
 
     @Test

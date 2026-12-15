@@ -10,6 +10,7 @@ import org.mockito.ArgumentCaptor;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +34,7 @@ class ServerMonitorSchedulerTest {
     @BeforeEach
     void setUp() {
         registry.gauge("system.cpu.usage", cpu, AtomicReference::get);
-        when(discord.send(anyString(), any())).thenReturn(true);
+        when(discord.sendAsync(anyString(), any())).thenReturn(CompletableFuture.completedFuture(true));
         scheduler = new ServerMonitorScheduler(registry, discord);
     }
 
@@ -48,10 +49,10 @@ class ServerMonitorSchedulerTest {
         cpu.set(0.9);
         checkAt(3);
         checkAt(4);
-        verify(discord, never()).send(anyString(), any());
+        verify(discord, never()).sendAsync(anyString(), any());
 
         checkAt(5);
-        verify(discord).send(eq("CPU"), any());
+        verify(discord).sendAsync(eq("CPU"), any());
     }
 
     @Test
@@ -61,21 +62,21 @@ class ServerMonitorSchedulerTest {
         for (int minute = 0; minute <= 31; minute++) {
             checkAt(minute);
         }
-        verify(discord, times(1)).send(eq("CPU"), any());
+        verify(discord, times(1)).sendAsync(eq("CPU"), any());
 
         checkAt(32);
-        verify(discord, times(2)).send(eq("CPU"), any());
+        verify(discord, times(2)).sendAsync(eq("CPU"), any());
     }
 
     @Test
     @DisplayName("전송에 실패하면 시각을 기록하지 않아 다음 검사에서 다시 보냄")
     void retryNextCheckWhenFailed() {
-        when(discord.send(eq("CPU"), any())).thenReturn(false, true);
+        when(discord.sendAsync(eq("CPU"), any())).thenReturn(CompletableFuture.completedFuture(false), CompletableFuture.completedFuture(true));
         cpu.set(0.9);
         for (int minute = 0; minute <= 5; minute++) {
             checkAt(minute);
         }
-        verify(discord, times(2)).send(eq("CPU"), any());
+        verify(discord, times(2)).sendAsync(eq("CPU"), any());
     }
 
     @Test
@@ -86,11 +87,11 @@ class ServerMonitorSchedulerTest {
         record("/actuator/health", "503", 10);
         checkAt(0);
         checkAt(1);
-        verify(discord, never()).send(anyString(), any());
+        verify(discord, never()).sendAsync(anyString(), any());
 
         record("/classes", "500", 5);
         checkAt(2);
-        verify(discord).send(eq("5XX"), any());
+        verify(discord).sendAsync(eq("5XX"), any());
     }
 
     @Test
@@ -98,11 +99,11 @@ class ServerMonitorSchedulerTest {
     void traffic() {
         record("/classes", "200", 600);
         checkAt(0);
-        verify(discord, never()).send(anyString(), any());
+        verify(discord, never()).sendAsync(anyString(), any());
 
         record("/classes", "200", 601);
         checkAt(1);
-        verify(discord).send(eq("TRAFFIC"), any());
+        verify(discord).sendAsync(eq("TRAFFIC"), any());
     }
 
     @Test
@@ -120,11 +121,80 @@ class ServerMonitorSchedulerTest {
         checkAt(1);
 
         ArgumentCaptor<Map<String, Object>> embed = ArgumentCaptor.forClass(Map.class);
-        verify(discord).send(eq("TRAFFIC"), embed.capture());
+        verify(discord).sendAsync(eq("TRAFFIC"), embed.capture());
         assertThat(embed.getValue().get("description").toString()).contains("661건");
         String paths = embed.getValue().get("fields").toString();
         assertThat(paths).contains("1. `GET /classes/{classId}` 500건", "2. `GET /classes` 100건",
                 "3. `POST /auth/login` 50건").doesNotContain("/categories");
+    }
+
+    @Test
+    @DisplayName("CPU가 기준(80%)과 같아도 3번 이어지면 보냄")
+    void cpuEqualToLimit() {
+        cpu.set(0.8);
+        checkAt(0);
+        checkAt(1);
+        checkAt(2);
+        verify(discord).sendAsync(eq("CPU"), any());
+    }
+
+    @Test
+    @DisplayName("검사가 75초 밀려 750건이 쌓여도 1분당 600건이라 안 보냄")
+    void delayedCheckUsesPerMinute() {
+        checkAt(0);
+        record("/classes", "200", 750);
+        scheduler.check(START.plusSeconds(75));
+        verify(discord, never()).sendAsync(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("디스코드 전송이 끝나기 전에는 같은 알람을 또 보내지 않음")
+    void skipWhileSending() {
+        when(discord.sendAsync(anyString(), any())).thenReturn(new CompletableFuture<>());
+        record("/classes", "200", 601);
+        checkAt(0);
+        record("/classes", "200", 601);
+        checkAt(1);
+        verify(discord, times(1)).sendAsync(eq("TRAFFIC"), any());
+    }
+
+    @Test
+    @DisplayName("75초에 751건이면 1분당 600.8건이라 보냄")
+    void delayedCheckOverLimit() {
+        checkAt(0);
+        record("/classes", "200", 751);
+        scheduler.check(START.plusSeconds(75));
+        verify(discord).sendAsync(eq("TRAFFIC"), any());
+    }
+
+    @Test
+    @DisplayName("검사가 75초 밀려도 그 사이 5xx 5건이면 보냄")
+    void delayedCheckCountsAllErrors() {
+        checkAt(0);
+        record("/classes", "500", 5);
+        scheduler.check(START.plusSeconds(75));
+        verify(discord).sendAsync(eq("5XX"), any());
+    }
+
+    @Test
+    @DisplayName("60.9초에 601건이면 1분당 약 592건이라 안 보냄")
+    void useMillisForInterval() {
+        checkAt(0);
+        record("/classes", "200", 601);
+        scheduler.check(START.plusMillis(60900));
+        verify(discord, never()).sendAsync(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("5xx 알람 전송에 실패하면 새 오류가 없어도 다음 검사에서 다시 보냄")
+    void resendUnsentErrorAlert() {
+        when(discord.sendAsync(eq("5XX"), any()))
+                .thenReturn(CompletableFuture.completedFuture(false), CompletableFuture.completedFuture(true));
+        record("/classes", "500", 5);
+        checkAt(0);
+        checkAt(1);
+        checkAt(2);
+        verify(discord, times(2)).sendAsync(eq("5XX"), any());
     }
 
     private void checkAt(int minute) {

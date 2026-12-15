@@ -17,6 +17,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 @RequiredArgsConstructor
@@ -33,13 +35,17 @@ public class ServerMonitorScheduler {
     private final MeterRegistry meterRegistry;
     private final DiscordAlertService discordAlertService;
 
-    // 배포 중이나 서버를 늘렸을 때 어느 서버인지 구분 (도커가 컨테이너 번호를 넣어 줌)
     @Value("${HOSTNAME:local}")
     private String serverName;
 
-    private final Map<String, Instant> lastSentAt = new HashMap<>();
-    private Map<String, Long> previousRequests = new HashMap<>();
-    private Map<String, Long> previousErrors = new HashMap<>();
+    // 전송 결과는 다른 스레드에서 기록해서 여러 스레드가 같이 써도 되는 Map 사용
+    private final Map<String, Instant> lastSentAt = new ConcurrentHashMap<>();
+    // 디스코드가 느릴 때 같은 알람이 겹쳐 쌓이지 않게 전송 중인 알람을 표시
+    private final Set<String> sending = ConcurrentHashMap.newKeySet();
+    private Instant previousCheckAt;
+    // 오류 건수는 한 번 세면 다음 검사에서 다시 안 세서, 전송에 실패한 5xx 알람은 남겨 두고 다시 보냄
+    private volatile Map<String, Object> unsentErrorAlert;
+    private RequestCounts previousCounts = new RequestCounts(Map.of(), Map.of());
     private int cpuStreak = 0;
     private int memoryStreak = 0;
 
@@ -53,54 +59,77 @@ public class ServerMonitorScheduler {
 
     void check(Instant now) {
         double cpu = readPercent("system.cpu.usage");
-        // 자바는 평소에도 메모리를 채웠다 비워서, 정리(GC) 후에도 남은 양을 봄
+        // GC 후에도 남아 있는 자바 메모리의 비율
         double memory = readPercent("jvm.memory.usage.after.gc");
-        cpuStreak = cpu > CPU_LIMIT ? cpuStreak + 1 : 0;
-        memoryStreak = memory > MEMORY_LIMIT ? memoryStreak + 1 : 0;
+        cpuStreak = cpu >= CPU_LIMIT ? cpuStreak + 1 : 0;
+        memoryStreak = memory >= MEMORY_LIMIT ? memoryStreak + 1 : 0;
 
-        // actuator는 서버가 켜진 뒤의 합계만 알려줘서, 1분 전 값을 빼야 최근 1분 수가 나옴
-        Map<String, Long> requests = countByPath(false);
-        Map<String, Long> errors = countByPath(true);
-        Map<String, Long> newRequests = subtract(requests, previousRequests);
-        Map<String, Long> newErrors = subtract(errors, previousErrors);
-        previousRequests = requests;
-        previousErrors = errors;
-        long requestTotal = sum(newRequests);
-        long errorTotal = sum(newErrors);
+        // actuator는 서버가 켜진 뒤의 합계만 알려줘서, 지난 검사 때 값을 빼야 최근 수가 나옴
+        RequestCounts currentCounts = countRequests();
+        Map<String, Long> recentRequests = subtract(currentCounts.requests(), previousCounts.requests());
+        Map<String, Long> recentErrors = subtract(currentCounts.errors(), previousCounts.errors());
 
+        // 다른 예약 작업 때문에 검사가 밀릴 수 있어서, 실제로 지난 시간(밀리초까지)으로 1분당 수를 구함
+        double elapsedSeconds = 60.0;
+        if (previousCheckAt != null) {
+            long elapsedMillis = Duration.between(previousCheckAt, now).toMillis();
+            elapsedSeconds = Math.max(1, elapsedMillis) / 1000.0;
+        }
+
+        previousCounts = currentCounts;
+        previousCheckAt = now;
+
+        checkResourceAlerts(cpu, memory, recentRequests, now);
+        checkHttpAlerts(elapsedSeconds, recentRequests, recentErrors, now);
+    }
+
+    private void checkResourceAlerts(
+            double cpu, double memory, Map<String, Long> recentRequests, Instant now) {
         if (cpuStreak >= STREAK_LIMIT) {
             alert("CPU", "CPU 과부하",
                     "CPU 사용률 **" + Math.round(cpu) + "%** (기준 " + Math.round(CPU_LIMIT) + "%)",
-                    topPaths(newRequests),
+                    topPaths(recentRequests),
                     "위 주소가 평소보다 많은지 확인, 서버 로그에서 오래 걸린 요청 찾기", now);
         }
+
         if (memoryStreak >= STREAK_LIMIT) {
             alert("MEMORY", "메모리 부족",
                     "메모리 사용률 **" + Math.round(memory) + "%** (기준 " + Math.round(MEMORY_LIMIT) + "%)",
-                    topPaths(newRequests),
+                    topPaths(recentRequests),
                     "서버 로그에서 OutOfMemoryError 찾기, 위 주소 중 목록을 크게 불러오는 곳 확인", now);
         }
-        if (requestTotal > REQUEST_LIMIT) {
+    }
+
+    private void checkHttpAlerts(
+            double elapsedSeconds, Map<String, Long> recentRequests,
+            Map<String, Long> recentErrors, Instant now) {
+        double requestPerMinute = sum(recentRequests) * 60.0 / elapsedSeconds;
+        // 오류는 1분당으로 나누면 마지막 1분에 몰린 오류를 놓칠 수 있어서, 지난 검사 이후 건수를 그대로 셈
+        long errorTotal = sum(recentErrors);
+
+        if (requestPerMinute > REQUEST_LIMIT) {
             alert("TRAFFIC", "트래픽 급증",
-                    "최근 1분 요청 **" + requestTotal + "건** (기준 " + REQUEST_LIMIT + "건)",
-                    topPaths(newRequests),
+                    "1분당 요청 **" + Math.round(requestPerMinute) + "건** (기준 " + REQUEST_LIMIT + "건)",
+                    topPaths(recentRequests),
                     "1위 주소가 공격인지 확인 (Cloudflare 보안 이벤트 접속 IP 확인)", now);
         }
+
         if (errorTotal >= ERROR_LIMIT) {
             alert("5XX", "서버 오류 증가",
-                    "최근 1분 서버 오류 **" + errorTotal + "건** (기준 " + ERROR_LIMIT + "건)",
-                    topPaths(newErrors),
+                    "최근 " + Math.round(elapsedSeconds) + "초 서버 오류 **" + errorTotal + "건** (기준 " + ERROR_LIMIT + "건)",
+                    topPaths(recentErrors),
                     "서버 로그에서 위 주소의 ERROR 찾기", now);
+        } else {
+            Map<String, Object> pendingErrorAlert = unsentErrorAlert;
+            if (pendingErrorAlert != null) {
+                send("5XX", pendingErrorAlert, now);
+            }
         }
     }
 
     private void alert(String alarmName, String title, String status, String paths, String action, Instant now) {
-        Instant last = lastSentAt.get(alarmName);
-        if (last != null && now.isBefore(last.plus(RESEND_INTERVAL))) {
-            return;
-        }
         List<Map<String, Object>> fields = new ArrayList<>();
-        fields.add(field("많이 호출된 주소 (최근 1분)", paths, false));
+        fields.add(field("많이 호출된 주소 (지난 검사 이후)", paths, false));
         fields.add(field("확인할 것", action, false));
         fields.add(field("서버", serverName, true));
 
@@ -109,12 +138,30 @@ public class ServerMonitorScheduler {
         embed.put("description", status);
         embed.put("color", RED);
         embed.put("fields", fields);
-        // 디스코드가 보는 사람의 시간대(한국 시간)로 바꿔서 보여 줌
         embed.put("timestamp", now.toString());
+        send(alarmName, embed, now);
+    }
 
-        if (discordAlertService.send(alarmName, embed)) {
-            lastSentAt.put(alarmName, now);
+    private void send(String alarmName, Map<String, Object> embed, Instant now) {
+        // 전송 자리를 먼저 잡아야, 이전 전송이 그사이 끝나도 오래된 발송 시각으로 판단하지 않음
+        if (!sending.add(alarmName)) {
+            return;
         }
+        Instant last = lastSentAt.get(alarmName);
+        if (last != null && now.isBefore(last.plus(RESEND_INTERVAL))) {
+            sending.remove(alarmName);
+            return;
+        }
+        discordAlertService.sendAsync(alarmName, embed).whenComplete((sent, error) -> {
+            boolean success = Boolean.TRUE.equals(sent);
+            if (success) {
+                lastSentAt.put(alarmName, now);
+            }
+            if ("5XX".equals(alarmName)) {
+                unsentErrorAlert = success ? null : embed;
+            }
+            sending.remove(alarmName);
+        });
     }
 
     private Map<String, Object> field(String name, String value, boolean inline) {
@@ -131,22 +178,31 @@ public class ServerMonitorScheduler {
     }
 
     // 키는 "GET /classes/{classId}"처럼 방식 + 주소 모양 (번호가 달라도 같은 주소로 셈)
-    private Map<String, Long> countByPath(boolean onlyErrors) {
-        Map<String, Long> counts = new HashMap<>();
+    private RequestCounts countRequests() {
+        Map<String, Long> requests = new HashMap<>();
+        Map<String, Long> errors = new HashMap<>();
+
         for (Timer timer : meterRegistry.find("http.server.requests").timers()) {
             String uri = timer.getId().getTag("uri");
             // ALB가 계속 보내는 확인용 요청이라 실제 트래픽이 아님
             if ("/actuator/health".equals(uri)) {
                 continue;
             }
-            String status = timer.getId().getTag("status");
-            if (onlyErrors && (status == null || !status.startsWith("5"))) {
-                continue;
-            }
+
             String path = timer.getId().getTag("method") + " " + uri;
-            counts.put(path, counts.getOrDefault(path, 0L) + timer.count());
+            long count = timer.count();
+            requests.put(path, requests.getOrDefault(path, 0L) + count);
+
+            String status = timer.getId().getTag("status");
+            if (status != null && status.startsWith("5")) {
+                errors.put(path, errors.getOrDefault(path, 0L) + count);
+            }
         }
-        return counts;
+
+        return new RequestCounts(requests, errors);
+    }
+
+    private record RequestCounts(Map<String, Long> requests, Map<String, Long> errors) {
     }
 
     private Map<String, Long> subtract(Map<String, Long> current, Map<String, Long> previous) {
