@@ -2,9 +2,11 @@ package com.greenproject.classway.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 import org.springframework.data.domain.Page;
 
@@ -21,6 +23,7 @@ public class PaymentDto {
     @AllArgsConstructor
     public static class ReadyRequest {
         @NotEmpty(message = "주문 상품 목록이 비어 있습니다.")
+        @Size(max = 20, message = "한 번에 최대 20개 항목까지 주문할 수 있습니다.")
         @Valid
         private List<@NotNull(message = "주문 상품 항목이 비어 있습니다.") ItemRequest> items;
 
@@ -40,6 +43,7 @@ public class PaymentDto {
 
         @NotNull(message = "수량은 필수입니다.")
         @Min(value = 1, message = "수량은 1 이상이어야 합니다.")
+        @Max(value = 10, message = "항목당 최대 수량은 10명입니다.")
         private Integer quantity;
 
         private Integer price;

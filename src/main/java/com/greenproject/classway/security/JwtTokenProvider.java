@@ -72,7 +72,7 @@ public class JwtTokenProvider {
                 .getBody()
                 .get("tokenType", String.class);
 
-            return tokenType.equals("ACCESS");
+            return "ACCESS".equals(tokenType);
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
@@ -88,7 +88,7 @@ public class JwtTokenProvider {
                 .getBody()
                 .get("tokenType", String.class);
 
-            return tokenType.equals("REFRESH");
+            return "REFRESH".equals(tokenType);
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
@@ -141,6 +141,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .addClaims(claims)
+                .setId(UUID.randomUUID().toString())
                 .claim("tokenType", "SOCIAL_FLOW")
                 .setIssuedAt(now)
                 .setExpiration(expiry)

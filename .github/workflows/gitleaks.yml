@@ -29,14 +29,14 @@ jobs:
     steps:
       # Step 1. 소스 코드 및 전체 Git 커밋 히스토리 내려받기
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0          # ★ 필수: 기본값(1)이면 최근 1개 커밋만 가져오므로,
                                   #        PR 내 모든 커밋과 과거 기록까지 빠짐없이 검사하기 위해 0으로 설정
 
       # Step 2. Gitleaks 실행 (Git 커밋/변경 내역 전체에서 비밀키 패턴 탐색)
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           # GitHub가 자동으로 발급하는 실행용 토큰 (PR 코멘트/커밋 상태 보고 및 API 조회에 사용)
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

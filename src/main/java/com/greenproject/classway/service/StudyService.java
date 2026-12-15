@@ -14,6 +14,7 @@ import com.greenproject.classway.global.ClassType;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.StudyPostType;
 import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.ClassChapterRepository;
 import com.greenproject.classway.repository.ClassEntityRepository;
 import com.greenproject.classway.repository.LectureRepository;
@@ -669,7 +670,9 @@ public class StudyService {
     }
 
     private boolean isClassTutor(ClassEntity clazz, User loginUser) {
-        return clazz.getTutor().getUser().getId().equals(loginUser.getId());
+        return clazz.getTutor().getUser().getId().equals(loginUser.getId())
+                && loginUser.getRole() == UserRole.TUTOR
+                && loginUser.getStatus() == UserState.ACTIVE;
     }
 
     private List<StudyDashboardResponse.ChapterInfo> getChapterInfos(Integer classId) {
