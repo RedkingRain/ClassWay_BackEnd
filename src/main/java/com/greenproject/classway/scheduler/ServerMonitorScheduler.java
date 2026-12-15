@@ -35,7 +35,7 @@ public class ServerMonitorScheduler {
     private final MeterRegistry meterRegistry;
     private final DiscordAlertService discordAlertService;
 
-    @Value("${HOSTNAME:local}")
+    @Value("${HOSTNAME:local test}")
     private String serverName;
 
     // 전송 결과는 다른 스레드에서 기록해서 여러 스레드가 같이 써도 되는 Map 사용
