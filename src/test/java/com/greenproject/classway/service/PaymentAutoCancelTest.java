@@ -54,6 +54,7 @@ class PaymentAutoCancelTest {
         payment.setStatus(PaymentStatus.DONE);
         payment.setFailReason("AUTO_CANCEL_RETRY_NEEDED");
         when(orders.findByOrderNo(order.getOrderNo())).thenReturn(Optional.of(order));
+        when(orders.findByOrderNoWithLock(order.getOrderNo())).thenReturn(Optional.of(order));
         when(payments.findByOrder(order)).thenReturn(Optional.of(payment));
 
         TossCancelResponse canceled = new TossCancelResponse();

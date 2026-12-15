@@ -10,6 +10,8 @@ import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.*;
 import com.greenproject.classway.security.JwtTokenProvider;
 import com.greenproject.classway.service.file.FileStorageService;
+import com.greenproject.classway.service.file.FileValidator;
+import org.springframework.web.multipart.MultipartFile;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.mail.SimpleMailMessage;
@@ -42,6 +44,7 @@ public class AuthService {
     private final JwtTokenProvider tokenProvider;
     private final PasswordEncoder passwordEncoder;
     private final FileStorageService fileStorageService; // 인터페이스 주입
+    private final FileValidator fileValidator;
     private final EmailVerificationRepository emailVerificationRepository;
     private final JavaMailSender mailSender;
 
@@ -60,6 +63,9 @@ public class AuthService {
             throw new ResourceConflictException("NickName already exists");
         }
 
+        // 프로필 이미지 매직바이트 검증 (DB 저장 전 검증)
+        List<MultipartFile> profileImages = filterAndValidateProfileImages(signupStudentRequest.getProfile_image());
+
         // 비밀번호 해싱
         String hashedPassword = passwordEncoder.encode(signupStudentRequest.getPassword());
 
@@ -72,7 +78,7 @@ public class AuthService {
         user.setNickname(signupStudentRequest.getNickname());
 
         // 1. 파일 저장 서비스 호출 (로컬이든 S3든 인터페이스를 통해 알아서 처리됨)
-        List<String> imageFilePaths = fileStorageService.storeFiles(signupStudentRequest.getProfile_image(), "public/profile");
+        List<String> imageFilePaths = fileStorageService.storeFiles(profileImages, "public/profile");
         // 2. 반환받은 경로(URL) 리스트를 DB 엔티티에 매핑하여 저장
         for (String path : imageFilePaths) {
             user.setProfileImage(path);
@@ -103,6 +109,10 @@ public class AuthService {
             throw new ResourceConflictException("NickName already exists");
         }
 
+        // 프로필 이미지 및 증빙 자료 매직바이트 검증 (DB 저장 전 검증)
+        List<MultipartFile> profileImages = filterAndValidateProfileImages(signupTutorRequest.getProfile_image());
+        List<MultipartFile> documentFiles = filterAndValidateTutorDocuments(signupTutorRequest.getDocument_file());
+
         // 비밀번호 해싱
         String hashedPassword = passwordEncoder.encode(signupTutorRequest.getPassword());
 
@@ -115,7 +125,7 @@ public class AuthService {
         user.setNickname(signupTutorRequest.getNickname());
 
         // 1. 파일 저장 서비스 호출 (로컬이든 S3든 인터페이스를 통해 알아서 처리됨)
-        List<String> imageFilePaths = fileStorageService.storeFiles(signupTutorRequest.getProfile_image(), "public/profile");
+        List<String> imageFilePaths = fileStorageService.storeFiles(profileImages, "public/profile");
         // 2. 반환받은 경로(URL) 리스트를 DB 엔티티에 매핑하여 저장
         for (String path : imageFilePaths) {
             user.setProfileImage(path);
@@ -155,7 +165,7 @@ public class AuthService {
 
         Tutor newTutor = optionalTutor.get();
 
-        List<String> documentFilePaths = fileStorageService.storeFiles(signupTutorRequest.getDocument_file(), "private/tutor");
+        List<String> documentFilePaths = fileStorageService.storeFiles(documentFiles, "private/tutor");
         for (String path : documentFilePaths) {
             String normalizedPath = path.replace("\\", "/");
             String savedFileName = normalizedPath.substring(normalizedPath.lastIndexOf('/') + 1);
@@ -170,12 +180,48 @@ public class AuthService {
         }
     }
 
+    private List<MultipartFile> filterAndValidateProfileImages(List<MultipartFile> files) {
+        if (files == null || files.isEmpty()) {
+            return List.of();
+        }
+        List<MultipartFile> valid = new java.util.ArrayList<>();
+        for (MultipartFile file : files) {
+            if (file == null || file.isEmpty()) continue;
+            fileValidator.validateImageFile(
+                    file,
+                    5L * 1024 * 1024,
+                    FileValidator.DEFAULT_MAX_FILENAME_LENGTH,
+                    "프로필 이미지는 5MB 이하의 JPG, PNG 파일만 업로드할 수 있습니다."
+            );
+            valid.add(file);
+        }
+        return valid;
+    }
+
+    private List<MultipartFile> filterAndValidateTutorDocuments(List<MultipartFile> files) {
+        if (files == null || files.isEmpty()) {
+            return List.of();
+        }
+        List<MultipartFile> valid = new java.util.ArrayList<>();
+        for (MultipartFile file : files) {
+            if (file == null || file.isEmpty()) continue;
+            fileValidator.validateDocumentOrImageFile(
+                    file,
+                    10L * 1024 * 1024,
+                    FileValidator.DEFAULT_MAX_FILENAME_LENGTH,
+                    "증빙 자료는 파일당 10MB 이하의 PDF, JPG, PNG 파일만 첨부할 수 있습니다."
+            );
+            valid.add(file);
+        }
+        return valid;
+    }
+
     // 가입 API를 바로 불러 남의 이메일로 가입하지 못하게 인증번호를 다시 확인, 가입 폼 작성 시간을 생각해 발송 후 10분까지 인정
     private void checkSignupEmailCode(String email, String code) {
         EmailVerification verification = emailVerificationRepository.findTopByEmailOrderByIdDesc(email)
                 .orElseThrow(() -> new InvalidStateException("이메일 인증을 다시 진행해 주세요."));
 
-        if (verification.getCreatedAt().plusMinutes(10).isBefore(LocalDateTime.now())) {
+        if (verification.getExpiresAt() == null || !verification.getExpiresAt().isAfter(LocalDateTime.now())) {
             throw new InvalidStateException("이메일 인증을 다시 진행해 주세요.");
         }
         if (!verification.getCode().equals(code)) {

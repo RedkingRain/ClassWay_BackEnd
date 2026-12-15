@@ -7,6 +7,7 @@ import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.repository.UserRepository;
 import com.greenproject.classway.service.file.FileStorageService;
+import com.greenproject.classway.service.file.FileValidator;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
@@ -39,6 +40,7 @@ public class UserService {
 
     private final UserRepository userRepository;    // users 테이블 조회·수정용
     private final FileStorageService fileStorageService;
+    private final FileValidator fileValidator;
     private final AdminMemberRepository adminMemberRepository;
     private final ReservationRepository reservationRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -60,10 +62,12 @@ public class UserService {
 
     @Transactional
     public void updateProfileImage(MultipartFile image, long maxBytes) {
-        if (image == null || image.isEmpty() || image.getSize() > maxBytes
-                || !("image/jpeg".equals(image.getContentType()) || "image/png".equals(image.getContentType()))) {
-            throw new InvalidStateException("JPG 또는 PNG 이미지 파일을 용량 제한에 맞게 선택해 주세요.");
-        }
+        fileValidator.validateImageFile(
+                image,
+                maxBytes,
+                FileValidator.DEFAULT_MAX_FILENAME_LENGTH,
+                "JPG 또는 PNG 이미지 파일을 용량 제한에 맞게 선택해 주세요."
+        );
         User user = findLoginUser();
         List<String> paths = fileStorageService.storeFiles(List.of(image), "public/profile");
         user.setProfileImage(paths.get(0));

@@ -53,6 +53,7 @@ import com.greenproject.classway.dto.StudyPostResponse;
 import com.greenproject.classway.dto.StudyPostSaveRequest;
 import com.greenproject.classway.entity.StudyPostFile;
 import com.greenproject.classway.service.file.FileStorageService;
+import com.greenproject.classway.service.file.FileValidator;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
@@ -77,6 +78,7 @@ public class StudyService {
     private final ClassScheduleRepository classScheduleRepository;
     private final StudyPostFileRepository studyPostFileRepository;
     private final FileStorageService fileStorageService;
+    private final FileValidator fileValidator;
     private final ClassQnaRepository classQnaRepository;
     private final AlarmService alarmService;
     private final ApplicationEventPublisher eventPublisher;
@@ -134,7 +136,7 @@ public class StudyService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public StudyLectureResponse getLecture(Integer classId, Integer lectureId) {
         User loginUser = getLoginUser();
         ClassEntity clazz = findClass(classId);
@@ -143,6 +145,12 @@ public class StudyService {
         checkStudyAccess(clazz, loginUser);
 
         Lecture lecture = findClassLecture(classId, lectureId);
+
+        if (!isClassTutor(clazz, loginUser)
+                && loginUser.getRole() != UserRole.ADMIN
+                && !Boolean.TRUE.equals(lecture.getIsPreview())) {
+            reservationRepository.markFirstWatchedIfNull(loginUser.getId(), classId, LocalDateTime.now());
+        }
 
         List<StudyDashboardResponse.ChapterInfo> chapterInfos = getChapterInfos(classId);
 
@@ -580,20 +588,7 @@ public class StudyService {
         for (MultipartFile file : files) {
             if (file.isEmpty()) continue;
 
-            String name = file.getOriginalFilename();
-            // 저장 코드가 원래 이름을 경로에 붙이므로 폴더를 벗어나는 이름(../)을 막음
-            if (name == null || name.length() > MAX_FILE_NAME_LENGTH
-                    || name.contains("/") || name.contains("\\") || name.contains("..")) {
-                throw new InvalidStateException("파일 이름이 올바르지 않습니다.");
-            }
-
-            String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-            if (!POST_FILE_EXTENSIONS.contains(extension)) {
-                throw new InvalidStateException("PDF, 이미지(JPG, PNG), ZIP, 문서(PPTX, DOCX, XLSX, HWP, TXT) 파일만 첨부할 수 있습니다.");
-            }
-            if (file.getSize() > MAX_POST_FILE_SIZE) {
-                throw new InvalidStateException("파일은 10MB까지 첨부할 수 있습니다.");
-            }
+            fileValidator.validateStudyPostFile(file, MAX_POST_FILE_SIZE, MAX_FILE_NAME_LENGTH);
             result.add(file);
         }
         return result;

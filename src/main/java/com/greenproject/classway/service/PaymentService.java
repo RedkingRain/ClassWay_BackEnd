@@ -100,21 +100,32 @@ public class PaymentService {
             throw new InvalidStateException("사용할 수 없는 계정입니다.");
         }
 
-        // 이전 PENDING 주문 정리 (단, IN_PROGRESS 토스 지연 건은 삭제 제외)
+        // 이전 PENDING 주문 정리 (단, IN_PROGRESS/DONE 건은 제외하고 Soft-Cancel 처리)
         List<Order> existingPendingOrders = orderRepository.findByUserAndStatus(user, OrderStatus.PENDING);
-        List<Order> ordersToDelete = new ArrayList<>();
         for (Order o : existingPendingOrders) {
-            Payment p = paymentRepository.findByOrder(o).orElse(null);
-            if (p != null && p.getStatus() == PaymentStatus.IN_PROGRESS) {
-                continue; // 보존
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(o.getOrderNo()).orElse(null);
+            if (lockedOrder == null || lockedOrder.getStatus() != OrderStatus.PENDING) {
+                continue;
             }
-            ordersToDelete.add(o);
-        }
+            Payment p = paymentRepository.findByOrder(lockedOrder).orElse(null);
+            if (p != null && p.getStatus() != PaymentStatus.READY) {
+                continue; // IN_PROGRESS, DONE 등은 보존
+            }
 
-        if (!ordersToDelete.isEmpty()) {
-            paymentRepository.deleteByOrderInAndStatus(ordersToDelete, PaymentStatus.READY);
-            orderItemRepository.deleteByOrderIn(ordersToDelete);
-            orderRepository.deleteAll(ordersToDelete);
+            lockedOrder.setStatus(OrderStatus.CANCELED);
+            orderRepository.save(lockedOrder);
+
+            List<OrderItem> pendingItems = orderItemRepository.findByOrder(lockedOrder);
+            for (OrderItem pendingItem : pendingItems) {
+                pendingItem.setStatus(OrderItemStatus.CANCELED);
+            }
+            orderItemRepository.saveAll(pendingItems);
+
+            if (p != null) {
+                p.setStatus(PaymentStatus.ABORTED);
+                p.setFailReason("REPLACED_BY_NEW_ORDER");
+                paymentRepository.save(p);
+            }
         }
 
         long calculatedTotalAmount = 0;
@@ -231,62 +242,113 @@ public class PaymentService {
 
     // 최종 결제 승인 API (5가지 케이스 분기)
     public ConfirmResponse confirmOrder(ConfirmRequest request) {
-        // 1. 주문 조회, 소유자 본인 여부 및 결제 금액 위변조 검증
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
+
+        // 1. 승인 전 선점 트랜잭션: 비관적 락으로 상태 검증 후 IN_PROGRESS 선점 커밋
+        ConfirmResponse earlyResponse = executeInNewTransaction(() -> {
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(request.getOrder_no())
+                    .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
+
+            if (!lockedOrder.getUser().getEmail().equals(email)) {
+                throw new InvalidStateException("본인의 주문만 결제할 수 있습니다.");
+            }
+
+            if (!lockedOrder.getFinalAmount().equals(request.getAmount())) {
+                throw new InvalidStateException("결제 진행 정보가 일치하지 않습니다. 다시 시도해주세요.");
+            }
+
+            Payment lockedPayment = paymentRepository.findByOrder(lockedOrder)
+                    .orElseThrow(() -> new InvalidStateException("결제 대기 정보가 존재하지 않습니다."));
+
+            // [멱등성 방어] 이미 결제 완료(PAID)된 주문으로 중복 승인 요청이 들어온 경우 즉시 성공 응답 반환
+            if (lockedOrder.getStatus() == OrderStatus.PAID && lockedPayment.getStatus() == PaymentStatus.DONE) {
+                List<OrderItem> orderItems = orderItemRepository.findByOrder(lockedOrder);
+                return buildCompletedResponseFromDb(lockedOrder, lockedPayment, orderItems);
+            }
+
+            // 예약 확정에 실패한 주문은 결제 승인 대신 미완료 취소 상태만 반환한다.
+            if ("RESERVATION_FAILED".equals(lockedPayment.getFailReason())
+                    || "AUTO_CANCEL_RETRY_NEEDED".equals(lockedPayment.getFailReason())) {
+                return buildReservationFailedResponse(lockedOrder, lockedPayment, "예약을 확정하지 못했습니다.");
+            }
+
+            // [중복 승인 방어] 이미 다른 요청이 토스 승인 API를 호출 중(IN_PROGRESS)인 경우
+            if (lockedPayment.getStatus() == PaymentStatus.IN_PROGRESS) {
+                return ConfirmResponse.builder()
+                        .orderNo(lockedOrder.getOrderNo())
+                        .amount(lockedOrder.getFinalAmount())
+                        .status("PROCESSING")
+                        .paymentStatus("처리 중")
+                        .message("결제가 처리 중입니다. 잠시 후 상태를 다시 확인해 주세요.")
+                        .build();
+            }
+
+            // [사전 검증] DB 서버 시간 기준 10분 유효시간 만료 여부 확인
+            boolean isExpired = orderRepository.isOrderExpiredByDbTime(lockedOrder.getOrderNo());
+            if (isExpired || lockedOrder.getStatus() == OrderStatus.EXPIRED) {
+                if (lockedOrder.getStatus() == OrderStatus.PENDING) {
+                    lockedOrder.setStatus(OrderStatus.EXPIRED);
+                    orderRepository.save(lockedOrder);
+                    List<OrderItem> expiredItems = orderItemRepository.findByOrder(lockedOrder);
+                    for (OrderItem item : expiredItems) {
+                        item.setStatus(OrderItemStatus.EXPIRED);
+                    }
+                    orderItemRepository.saveAll(expiredItems);
+                    lockedPayment.setStatus(PaymentStatus.ABORTED);
+                    lockedPayment.setFailReason("ORDER_EXPIRED");
+                    paymentRepository.save(lockedPayment);
+                }
+                return ConfirmResponse.builder()
+                        .orderNo(lockedOrder.getOrderNo())
+                        .amount(lockedOrder.getFinalAmount())
+                        .status("EXPIRED")
+                        .errorCode("ORDER_EXPIRED")
+                        .errorMessage("결제 유효시간(10분)이 만료되었습니다. 다시 시도해 주세요.")
+                        .build();
+            }
+
+            if (lockedOrder.getStatus() != OrderStatus.PENDING || lockedPayment.getStatus() != PaymentStatus.READY) {
+                throw new InvalidStateException("결제 가능한 상태의 주문이 아닙니다.");
+            }
+
+            // 준비 시점에는 열려 있었어도 수업 시작 후에는 승인 요청을 보내지 않는다.
+            if (orderItemRepository.existsByOrderAndSchedule_StartAtLessThanEqual(lockedOrder, LocalDateTime.now(KST))) {
+                throw new InvalidStateException("이미 시작된 회차입니다.");
+            }
+
+            // 주문 준비 뒤 관리자가 판매를 중지했으면 토스 승인 전에 차단한다.
+            for (OrderItem item : orderItemRepository.findByOrder(lockedOrder)) {
+                ClassEntity currentClass = classEntityRepository.findById(item.getClazz().getClassId())
+                        .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
+                if (currentClass.getStatus() != ClassStatus.PUBLISHED) {
+                    throw new InvalidStateException("판매 상태가 변경된 클래스가 있습니다. 결제를 다시 진행해 주세요.");
+                }
+            }
+
+            // 토스 승인 호출 전 IN_PROGRESS 선점 커밋 (동시 중복 승인/취소/만료/새 주문 삭제 차단)
+            lockedPayment.setPaymentKey(request.getPaymentKey());
+            lockedPayment.setStatus(PaymentStatus.IN_PROGRESS);
+            paymentRepository.save(lockedPayment);
+            return null;
+        });
+
+        if (earlyResponse != null) {
+            if ("RESERVATION_FAILED".equals(earlyResponse.getStatus())
+                    && "취소 진행 중".equals(earlyResponse.getCancelStatus())) {
+                Order retryOrder = orderRepository.findByOrderNo(request.getOrder_no()).orElse(null);
+                Payment retryPayment = retryOrder != null ? paymentRepository.findByOrder(retryOrder).orElse(null) : null;
+                if (retryPayment != null && "AUTO_CANCEL_RETRY_NEEDED".equals(retryPayment.getFailReason())) {
+                    retryPendingAutoCancel(retryPayment);
+                    return buildReservationFailedResponse(retryOrder, retryPayment, "예약을 확정하지 못했습니다.");
+                }
+            }
+            return earlyResponse;
+        }
+
         Order order = orderRepository.findByOrderNo(request.getOrder_no())
                 .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
-
-        if (!order.getUser().getEmail().equals(email)) {
-            throw new InvalidStateException("본인의 주문만 결제할 수 있습니다.");
-        }
-
-        if (!order.getFinalAmount().equals(request.getAmount())) {
-            throw new InvalidStateException("결제 진행 정보가 일치하지 않습니다. 다시 시도해주세요.");
-        }
-
         Payment payment = paymentRepository.findByOrder(order)
                 .orElseThrow(() -> new InvalidStateException("결제 대기 정보가 존재하지 않습니다."));
-
-        // [멱등성 방어] 이미 결제 완료(PAID)된 주문으로 중복 승인 요청(새로고침 등)이 들어온 경우 즉시 성공 응답 반환
-        if (order.getStatus() == OrderStatus.PAID && payment.getStatus() == PaymentStatus.DONE) {
-            List<OrderItem> orderItems = orderItemRepository.findByOrder(order);
-            return buildCompletedResponseFromDb(order, payment, orderItems);
-        }
-
-        // 예약 확정에 실패한 주문은 결제 승인 대신 미완료 취소만 재시도한다.
-        if ("RESERVATION_FAILED".equals(payment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
-            if ("AUTO_CANCEL_RETRY_NEEDED".equals(payment.getFailReason())) {
-                retryPendingAutoCancel(payment);
-            }
-            return buildReservationFailedResponse(order, payment, "예약을 확정하지 못했습니다.");
-        }
-
-        // [사전 검증] DB 서버 시간 기준 10분 유효시간 만료 여부 확인
-        boolean isExpired = orderRepository.isOrderExpiredByDbTime(order.getOrderNo());
-        if (isExpired || order.getStatus() == OrderStatus.EXPIRED) {
-            handleOrderExpired(order, payment);
-            return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
-                    .amount(order.getFinalAmount())
-                    .status("EXPIRED")
-                    .errorCode("ORDER_EXPIRED")
-                    .errorMessage("결제 유효시간(10분)이 만료되었습니다. 다시 시도해 주세요.")
-                    .build();
-        }
-
-        // 준비 시점에는 열려 있었어도 수업 시작 후에는 승인 요청을 보내지 않는다.
-        if (orderItemRepository.existsByOrderAndSchedule_StartAtLessThanEqual(order, LocalDateTime.now(KST))) {
-            throw new InvalidStateException("이미 시작된 회차입니다.");
-        }
-
-        // 주문 준비 뒤 관리자가 판매를 중지했으면 토스 승인 전에 차단한다.
-        for (OrderItem item : orderItemRepository.findByOrder(order)) {
-            ClassEntity currentClass = classEntityRepository.findById(item.getClazz().getClassId())
-                    .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."));
-            if (currentClass.getStatus() != ClassStatus.PUBLISHED) {
-                throw new InvalidStateException("판매 상태가 변경된 클래스가 있습니다. 결제를 다시 진행해 주세요.");
-            }
-        }
 
         String authValue = Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes(StandardCharsets.UTF_8));
         RestClient restClient = createTimeoutRestClient();
@@ -389,6 +451,21 @@ public class PaymentService {
             // [멱등성 방어 2] 앞선 요청에서 예약 확정에 실패했다면 저장된 결제 취소 상태를 반환한다.
             if ("RESERVATION_FAILED".equals(lockedPayment.getFailReason()) || "AUTO_CANCEL_RETRY_NEEDED".equals(lockedPayment.getFailReason())) {
                 return buildReservationFailedResponse(lockedOrder, lockedPayment, "예약을 확정하지 못했습니다.");
+            }
+
+            // [상태 검증] 승인 처리 중 이미 취소(CANCELED) 또는 만료(EXPIRED)된 주문이면 예약 확정 대신 자동 환불
+            if (lockedOrder.getStatus() != OrderStatus.PENDING) {
+                log.warn("[PaymentConfirm] PENDING이 아닌 주문에 대한 승인 감지 -> 자동 결제 취소 실행: orderNo={}, status={}",
+                        lockedOrder.getOrderNo(), lockedOrder.getStatus());
+                boolean isCancelDone = tryAutoCancelTossPayment(
+                        paymentKey, "주문 상태(" + lockedOrder.getStatus() + ")로 인한 결제 자동 환불", 2
+                );
+                lockedPayment.setPaymentKey(paymentKey);
+                lockedPayment.setStatus(isCancelDone ? PaymentStatus.CANCELED : PaymentStatus.DONE);
+                lockedPayment.setFailReason(isCancelDone ? "RESERVATION_FAILED" : "AUTO_CANCEL_RETRY_NEEDED");
+                paymentRepository.save(lockedPayment);
+                return buildReservationFailedResponse(lockedOrder, lockedPayment,
+                        "주문이 취소 또는 만료되어 예약을 확정하지 못했습니다.");
             }
 
             List<OrderItem> orderItems = orderItemRepository.findByOrder(lockedOrder);
@@ -751,7 +828,9 @@ public class PaymentService {
 
         // 선택된 강의들에 대해 정책 기반 환불 자격 및 환불율 검증 (evaluateRefundPolicy 공용 메서드 사용)
         for (OrderItem item : targetItemsToRefund) {
-            Reservation reservation = reservationRepository.findByOrderItem(item).orElse(null);
+            Reservation reservation = reservationRepository.findByOrderItem(item)
+                    .flatMap(r -> reservationRepository.findByIdWithLock(r.getReservationId()))
+                    .orElse(null);
             RefundPolicyResult policy = adminForced
                     ? new RefundPolicyResult(true, 100, request.getReason())
                     : evaluateRefundPolicy(item, payment, reservation);
@@ -882,7 +961,7 @@ public class PaymentService {
     public void cancelPendingOrder(CancelPendingRequest request) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
 
-        Optional<Order> optOrder = orderRepository.findByOrderNo(request.getOrder_no());
+        Optional<Order> optOrder = orderRepository.findByOrderNoWithLock(request.getOrder_no());
         if (optOrder.isEmpty()) {
             return; // 이미 만료/삭제된 건은 멱등하게 200 처리
         }
@@ -1091,6 +1170,13 @@ public class PaymentService {
                 }
             }
         }
+        // 4. 부분 환불 등 cancels 상세가 비어있는 경우 누적 취소 금액(totalAmount - balanceAmount) 기준으로 확인
+        if (single.getTotalAmount() != null && single.getBalanceAmount() != null && cancelAmount != null) {
+            int canceledTotal = single.getTotalAmount() - single.getBalanceAmount();
+            if (canceledTotal >= cancelAmount) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -1173,18 +1259,31 @@ public class PaymentService {
      */
     private void handleOrderExpired(Order order, Payment payment) {
         runInNewTransaction(() -> {
-            order.setStatus(OrderStatus.EXPIRED);
-            orderRepository.save(order);
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo()).orElse(null);
+            if (lockedOrder == null || lockedOrder.getStatus() != OrderStatus.PENDING) {
+                return;
+            }
+            Payment lockedPayment = paymentRepository.findByOrder(lockedOrder).orElse(null);
+            if (lockedPayment != null
+                    && lockedPayment.getStatus() != PaymentStatus.READY
+                    && lockedPayment.getStatus() != PaymentStatus.IN_PROGRESS) {
+                return;
+            }
 
-            List<OrderItem> items = orderItemRepository.findByOrder(order);
+            lockedOrder.setStatus(OrderStatus.EXPIRED);
+            orderRepository.save(lockedOrder);
+
+            List<OrderItem> items = orderItemRepository.findByOrder(lockedOrder);
             for (OrderItem item : items) {
                 item.setStatus(OrderItemStatus.EXPIRED);
             }
             orderItemRepository.saveAll(items);
 
-            payment.setStatus(PaymentStatus.ABORTED);
-            payment.setFailReason("ORDER_EXPIRED");
-            paymentRepository.save(payment);
+            if (lockedPayment != null) {
+                lockedPayment.setStatus(PaymentStatus.ABORTED);
+                lockedPayment.setFailReason("ORDER_EXPIRED");
+                paymentRepository.save(lockedPayment);
+            }
         });
     }
 
@@ -1193,19 +1292,32 @@ public class PaymentService {
      */
     private void handlePaymentFailed(Order order, Payment payment, String paymentKey, String message) {
         runInNewTransaction(() -> {
-            order.setStatus(OrderStatus.FAILED);
-            orderRepository.save(order);
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo()).orElse(null);
+            if (lockedOrder == null || lockedOrder.getStatus() != OrderStatus.PENDING) {
+                return;
+            }
+            Payment lockedPayment = paymentRepository.findByOrder(lockedOrder).orElse(null);
+            if (lockedPayment != null
+                    && lockedPayment.getStatus() != PaymentStatus.READY
+                    && lockedPayment.getStatus() != PaymentStatus.IN_PROGRESS) {
+                return;
+            }
 
-            List<OrderItem> items = orderItemRepository.findByOrder(order);
+            lockedOrder.setStatus(OrderStatus.FAILED);
+            orderRepository.save(lockedOrder);
+
+            List<OrderItem> items = orderItemRepository.findByOrder(lockedOrder);
             for (OrderItem item : items) {
                 item.setStatus(OrderItemStatus.FAILED);
             }
             orderItemRepository.saveAll(items);
 
-            payment.setPaymentKey(paymentKey);
-            payment.setStatus(PaymentStatus.ABORTED);
-            payment.setFailReason(message != null && message.length() > 250 ? message.substring(0, 250) : message);
-            paymentRepository.save(payment);
+            if (lockedPayment != null) {
+                lockedPayment.setPaymentKey(paymentKey);
+                lockedPayment.setStatus(PaymentStatus.ABORTED);
+                lockedPayment.setFailReason(message != null && message.length() > 250 ? message.substring(0, 250) : message);
+                paymentRepository.save(lockedPayment);
+            }
         });
     }
 

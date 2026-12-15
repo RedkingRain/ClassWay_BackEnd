@@ -4,9 +4,12 @@ import com.greenproject.classway.entity.OrderItem;
 import com.greenproject.classway.entity.Reservation;
 import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ReservationStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -215,4 +218,21 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
             """)
     List<Reservation> findOfflineClassAlarmTargets(@Param("from") LocalDateTime from,
                                                    @Param("to") LocalDateTime to);
+
+    @Modifying
+    @Query("""
+            UPDATE Reservation r
+               SET r.firstWatchedAt = :now
+             WHERE r.user.id = :userId
+               AND r.clazz.classId = :classId
+               AND r.status = com.greenproject.classway.global.ReservationStatus.RESERVED
+               AND r.firstWatchedAt IS NULL
+            """)
+    int markFirstWatchedIfNull(@Param("userId") Integer userId,
+                               @Param("classId") Integer classId,
+                               @Param("now") LocalDateTime now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Reservation r WHERE r.reservationId = :reservationId")
+    Optional<Reservation> findByIdWithLock(@Param("reservationId") Integer reservationId);
 }
