@@ -10,11 +10,13 @@ import com.greenproject.classway.repository.TutorRepository;
 import com.greenproject.classway.repository.TutorsCareerFileRepository;
 import com.greenproject.classway.repository.UserRepository;
 import com.greenproject.classway.service.file.FileStorageService;
+import com.greenproject.classway.service.file.FileValidator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -45,6 +47,7 @@ class TutorReapplicationServiceTest {
     @Mock TutorRepository tutorRepository;
     @Mock TutorsCareerFileRepository careerFileRepository;
     @Mock FileStorageService fileStorageService;
+    @Spy FileValidator fileValidator = new FileValidator();
     @InjectMocks TutorReapplicationService service;
 
     @AfterEach

@@ -12,6 +12,7 @@ import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.TutorApprovalStatus;
 import com.greenproject.classway.repository.*;
 import com.greenproject.classway.service.file.FileStorageService;
+import com.greenproject.classway.service.file.FileValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -36,6 +37,7 @@ public class TutorClassService {
     private final ClassImageFileRepository classImageFileRepository;
     private final ReservationRepository reservationRepository;
     private final FileStorageService fileStorageService;
+    private final FileValidator fileValidator;
 
     private static final int DEFAULT_PAGE_SIZE = 6; // 시안 기준 (3열 × 2줄)
     private static final int MAX_PAGE_SIZE = 20;    // 한 번에 조회 가능한 최대 크기 (상한선)
@@ -639,19 +641,12 @@ public class TutorClassService {
     }
 
     private void validateBannerImage(MultipartFile file) {
-        String name = file.getOriginalFilename();
-        if (name == null || name.length() > MAX_FILE_NAME_LENGTH
-                || name.contains("/") || name.contains("\\") || name.contains("..")
-                || !name.contains(".")) {
-            throw new InvalidStateException("배너 이미지 파일 이름이 올바르지 않습니다.");
-        }
-        String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        if (!ALLOWED_IMAGE_EXTENSIONS.contains(extension)) {
-            throw new InvalidStateException("배너 이미지는 JPG, PNG 파일만 업로드할 수 있습니다.");
-        }
-        if (file.getSize() > MAX_BANNER_FILE_SIZE) {
-            throw new InvalidStateException("배너 이미지는 5MB 이하만 업로드할 수 있습니다.");
-        }
+        fileValidator.validateImageFile(
+                file,
+                MAX_BANNER_FILE_SIZE,
+                MAX_FILE_NAME_LENGTH,
+                "배너 이미지는 5MB 이하의 JPG, PNG 파일만 업로드할 수 있습니다."
+        );
     }
 
     /**

@@ -4,6 +4,7 @@ import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.dto.InquiryCreateRequest;
 import com.greenproject.classway.dto.InquiryFileDownload;
 import com.greenproject.classway.service.InquiryService;
+import com.greenproject.classway.service.file.FileValidator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -45,14 +46,14 @@ public class InquiryController {
     ) {
         InquiryFileDownload file = inquiryService.getInquiryFile(inquiryId, fileId);
 
-        // 브라우저에서 바로 열리고(inline) 한글 파일 이름이 깨지지 않게(UTF-8) 함
-        ContentDisposition disposition = ContentDisposition.inline()
-                .filename(file.getFileName(), StandardCharsets.UTF_8)
-                .build();
+        // 허용된 이미지/PDF만 inline 허용, 그 외에는 attachment + octet-stream 강제
+        FileValidator.SafeDownloadHeaders headers = FileValidator.resolveInlineOrAttachment(
+                file.getFileName(), file.getContentType(), true
+        );
 
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(file.getContentType()))
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentType(headers.mediaType())
+                .header(HttpHeaders.CONTENT_DISPOSITION, headers.disposition().toString())
                 .body(file.getResource());
     }
 }

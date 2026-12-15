@@ -68,9 +68,8 @@ public class S3FileStorageServiceImpl implements FileStorageService {
 
             String originalName = extractSafeFileName(file.getOriginalFilename());
             String key = prefix + UUID.randomUUID() + "_" + originalName;
-            String contentType = file.getContentType() != null
-                    ? file.getContentType()
-                    : "application/octet-stream";
+            // 클라이언트가 보낸 Content-Type을 신뢰하지 않고 서버 화이트리스트 MIME만 저장한다.
+            String contentType = FileValidator.resolveSafeS3ContentType(originalName);
 
             try {
                 PutObjectRequest putRequest = PutObjectRequest.builder()

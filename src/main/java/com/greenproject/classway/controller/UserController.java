@@ -12,6 +12,7 @@ import com.greenproject.classway.dto.ReviewWriteRequest;
 import com.greenproject.classway.service.ReservationService;
 import com.greenproject.classway.service.ReviewService;
 import com.greenproject.classway.service.UserService;
+import com.greenproject.classway.service.file.FileValidator;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -128,8 +129,17 @@ public class UserController {
     @GetMapping("/profile-image")
     public ResponseEntity<Resource> getProfileImage() {
         Resource image = userService.getProfileImage();
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .contentType(MediaTypeFactory.getMediaType(image.getFilename()).orElse(MediaType.APPLICATION_OCTET_STREAM)).body(image);
+        String detected = MediaTypeFactory.getMediaType(image.getFilename())
+                .map(MediaType::toString)
+                .orElse(null);
+        FileValidator.SafeDownloadHeaders headers = FileValidator.resolveInlineOrAttachment(
+                image.getFilename(), detected, false
+        );
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(headers.mediaType())
+                .header(HttpHeaders.CONTENT_DISPOSITION, headers.disposition().toString())
+                .body(image);
     }
 
     @PostMapping(value = "/profile-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

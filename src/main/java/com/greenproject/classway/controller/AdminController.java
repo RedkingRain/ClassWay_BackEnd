@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import jakarta.validation.Valid;
 import com.greenproject.classway.global.TutorApprovalStatus;
 import com.greenproject.classway.service.AdminService;
+import com.greenproject.classway.service.file.FileValidator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
@@ -98,15 +99,15 @@ public class AdminController {
         // 1. Service에서 파일 꺼내기 (관리자 확인, 소속 확인, 경로 확인은 Service가)
         TutorFileDownload file = adminService.getTutorFile(tutorId, fileId);
 
-        // 2. 브라우저가 바로 열 수 있게(inline) + 한글 파일명이 깨지지 않게(UTF-8) 헤더 작성
-        ContentDisposition disposition = ContentDisposition.inline()
-                .filename(file.getFileName(), StandardCharsets.UTF_8)
-                .build();
+        // 2. 허용된 이미지/PDF만 inline 허용, 그 외에는 attachment + octet-stream 강제
+        FileValidator.SafeDownloadHeaders headers = FileValidator.resolveInlineOrAttachment(
+                file.getFileName(), file.getContentType(), true
+        );
 
         // 3. 성공 시 200 + 파일 바이너리
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(file.getContentType()))
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentType(headers.mediaType())
+                .header(HttpHeaders.CONTENT_DISPOSITION, headers.disposition().toString())
                 .body(file.getResource());
     }
     // =============================
