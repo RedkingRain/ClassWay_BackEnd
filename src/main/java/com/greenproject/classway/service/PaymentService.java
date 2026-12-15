@@ -468,11 +468,19 @@ public class PaymentService {
         return executeInNewTransaction(() -> {
             // 관리자 판매 중지와 락 순서를 맞춘다: 클래스 행을 먼저, 주문 행을 나중에 잠근다.
             Map<Integer, String> lockedStatuses = new HashMap<>();
-            orderItemRepository.findByOrder(order).stream()
+            List<OrderItem> initialOrderItems = orderItemRepository.findByOrder(order);
+            initialOrderItems.stream()
                     .map(item -> item.getClazz().getClassId()).distinct().sorted()
                     .forEach(classId -> lockedStatuses.put(classId,
                             classEntityRepository.findStatusForUpdate(classId)
                                     .orElseThrow(() -> new InvalidStateException("구매할 수 없는 클래스가 존재합니다."))));
+            // readyOrder(User -> Order)와 동일한 락 순서를 유지해 데드락을 방지하고, 온라인 클래스 동시 확정을 직렬화한다.
+            boolean hasOnlineItem = initialOrderItems.stream()
+                    .anyMatch(item -> item.getClazz().getClassType() == ClassType.ONLINE);
+            if (hasOnlineItem && order.getUser() != null && order.getUser().getEmail() != null) {
+                userRepository.findByEmailForUpdate(order.getUser().getEmail())
+                        .orElseThrow(() -> new InvalidStateException("사용자 정보를 찾을 수 없습니다."));
+            }
             // 독립 트랜잭션 내부에서 Order 행에 비관적 락을 걸고 DB의 최신 상태를 다시 조회 (동시 중복 요청 직렬화)
             Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo())
                     .orElseThrow(() -> new InvalidStateException("존재하지 않는 주문입니다."));
@@ -524,6 +532,28 @@ public class PaymentService {
                     paymentRepository.save(lockedPayment);
                     return buildReservationFailedResponse(lockedOrder, lockedPayment,
                             "판매 중지된 클래스가 있어 예약을 확정하지 못했습니다.");
+                }
+            }
+
+            // 0. 온라인 클래스 중복 수강 원자적 재검증 (동시 readyOrder/결제 확정 우회 방지)
+            for (OrderItem item : orderItems) {
+                if (item.getClazz().getClassType() == ClassType.ONLINE
+                        && reservationRepository.existsByUser_EmailAndClazz_ClassIdAndStatus(
+                                lockedOrder.getUser().getEmail(), item.getClazz().getClassId(), ReservationStatus.RESERVED)) {
+                    log.warn("[PaymentConfirm] 온라인 클래스 중복 수강 감지 -> 결제 자동 취소: orderNo={}, classId={}",
+                            lockedOrder.getOrderNo(), item.getClazz().getClassId());
+                    boolean isCancelDone = tryAutoCancelTossPayment(
+                            paymentKey, "온라인 클래스 중복 결제로 인한 자동 환불", 2);
+                    lockedOrder.setStatus(OrderStatus.CANCELED);
+                    orderRepository.save(lockedOrder);
+                    for (OrderItem oi : orderItems) oi.setStatus(OrderItemStatus.CANCELED);
+                    orderItemRepository.saveAll(orderItems);
+                    lockedPayment.setPaymentKey(paymentKey);
+                    lockedPayment.setStatus(isCancelDone ? PaymentStatus.CANCELED : PaymentStatus.DONE);
+                    lockedPayment.setFailReason(isCancelDone ? "RESERVATION_FAILED" : "AUTO_CANCEL_RETRY_NEEDED");
+                    paymentRepository.save(lockedPayment);
+                    return buildReservationFailedResponse(lockedOrder, lockedPayment,
+                            "이미 수강 중인 온라인 클래스가 있어 예약을 확정하지 못했습니다.");
                 }
             }
 
