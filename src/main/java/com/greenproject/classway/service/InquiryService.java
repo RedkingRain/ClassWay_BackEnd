@@ -14,6 +14,9 @@ import com.greenproject.classway.repository.InquiryRepository;
 import com.greenproject.classway.repository.UserRepository;
 import com.greenproject.classway.service.file.FileStorageService;
 import lombok.RequiredArgsConstructor;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.safety.Safelist;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,11 +47,18 @@ public class InquiryService {
         List<MultipartFile> files = getValidFiles(request.getFiles());
         User user = getLoginUser();
 
+        String safeContent = Jsoup.clean(request.getContent().trim(), "",
+                Safelist.relaxed().addTags("s", "hr"),
+                new Document.OutputSettings().prettyPrint(false));
+        if (Jsoup.parse(safeContent).text().isBlank()) {
+            throw new InvalidStateException("문의 내용을 입력해주세요.");
+        }
+
         Inquiry inquiry = new Inquiry();
         inquiry.setUser(user);
         inquiry.setCategory(request.getCategory());
         inquiry.setTitle(request.getTitle().trim());
-        inquiry.setContent(request.getContent().trim());
+        inquiry.setContent(safeContent);
         String orderNo = request.getOrderNo();
         inquiry.setOrderNo(orderNo == null || orderNo.isBlank() ? null : orderNo.trim());
         inquiryRepository.save(inquiry);

@@ -7,7 +7,9 @@ import com.greenproject.classway.dto.EmailVerifyRequest;
 import com.greenproject.classway.dto.LoginResponse;
 import com.greenproject.classway.dto.SocialFlowResponse;
 import com.greenproject.classway.dto.SocialSignupRequest;
+import com.greenproject.classway.entity.AccessTokenBlacklist;
 import com.greenproject.classway.entity.User;
+import com.greenproject.classway.repository.AccessTokenBlacklistRepository;
 import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.InvalidStateException;
 import com.greenproject.classway.exceptions.ResourceConflictException;
@@ -39,6 +41,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -53,6 +57,7 @@ public class SocialAuthService {
     private final UserRepository userRepository;
     private final AuthService authService;
     private final PasswordEncoder passwordEncoder;
+    private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RestClient restClient = createRestClient();
@@ -435,6 +440,7 @@ public class SocialAuthService {
             throw new ResourceNotFoundException("가입된 소셜 계정이 없습니다.");
         }
         checkCanLogin(member);
+        consumeSocialFlowToken(claims);
         return authService.issueTokens(member);
     }
 
@@ -468,8 +474,27 @@ public class SocialAuthService {
         user.setRole(UserRole.STUDENT);
         user.setMarketingAgree(Boolean.TRUE.equals(request.getMarketingAgree()));
         userRepository.save(user);
+        consumeSocialFlowToken(claims);
 
         return authService.issueTokens(user);
+    }
+
+    private void consumeSocialFlowToken(Claims claims) {
+        String jti = claims.getId();
+        if (jti == null || jti.isBlank()) {
+            return;
+        }
+        String key = "SOCIAL_FLOW:" + jti;
+        if (accessTokenBlacklistRepository.findByToken(key).isPresent()) {
+            throw new UnauthenticatedException("이미 사용된 소셜 인증 정보입니다. 다시 시도해주세요.");
+        }
+        LocalDateTime expiresAt = claims.getExpiration() != null
+                ? claims.getExpiration().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime()
+                : LocalDateTime.now().plusMinutes(10);
+        AccessTokenBlacklist entry = new AccessTokenBlacklist();
+        entry.setToken(key);
+        entry.setExpirationDatetime(expiresAt);
+        accessTokenBlacklistRepository.save(entry);
     }
 
     private Claims readDoneClaims(String flowToken) {

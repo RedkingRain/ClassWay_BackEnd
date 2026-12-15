@@ -6,5 +6,6 @@ public enum PaymentStatus {
     DONE,
     CANCELED,
     PARTIAL_CANCELED,
+    REFUND_IN_PROGRESS,
     ABORTED
 }

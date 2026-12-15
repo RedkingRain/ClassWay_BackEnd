@@ -23,7 +23,7 @@ public class PasswordResetRequest {
     private String code;
 
     @NotBlank(message = "새 비밀번호를 입력해주세요.")
-    @Size(max = 20)
+    @Size(min = 12, max = 20, message = "비밀번호는 12~20자여야 합니다.")
     @JsonAlias({"newPassword", "new_password"})
     private String password;
 }

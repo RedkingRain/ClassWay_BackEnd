@@ -25,16 +25,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.file.Paths;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 @AllArgsConstructor
 public class AuthService {
+    private static final SecureRandom OTP_RANDOM = new SecureRandom();
+    private static final int MAX_OTP_ATTEMPTS = 5;
+    private static final int OTP_RESEND_COOLDOWN_SECONDS = 60;
     private final UserRepository userRepository;
     private final TutorRepository tutorRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -63,7 +66,8 @@ public class AuthService {
             throw new ResourceConflictException("NickName already exists");
         }
 
-        // 프로필 이미지 매직바이트 검증 (DB 저장 전 검증)
+        // 비밀번호 정책 및 프로필 이미지 매직바이트 검증 (DB 저장 전 검증)
+        validatePasswordPolicy(signupStudentRequest.getPassword());
         List<MultipartFile> profileImages = filterAndValidateProfileImages(signupStudentRequest.getProfile_image());
 
         // 비밀번호 해싱
@@ -109,7 +113,8 @@ public class AuthService {
             throw new ResourceConflictException("NickName already exists");
         }
 
-        // 프로필 이미지 및 증빙 자료 매직바이트 검증 (DB 저장 전 검증)
+        // 비밀번호 정책 및 프로필 이미지/증빙 자료 매직바이트 검증 (DB 저장 전 검증)
+        validatePasswordPolicy(signupTutorRequest.getPassword());
         List<MultipartFile> profileImages = filterAndValidateProfileImages(signupTutorRequest.getProfile_image());
         List<MultipartFile> documentFiles = filterAndValidateTutorDocuments(signupTutorRequest.getDocument_file());
 
@@ -216,15 +221,23 @@ public class AuthService {
         return valid;
     }
 
-    // 가입 API를 바로 불러 남의 이메일로 가입하지 못하게 인증번호를 다시 확인, 가입 폼 작성 시간을 생각해 발송 후 10분까지 인정
+    // 가입 API를 바로 불러 남의 이메일로 가입하지 못하게 인증번호를 다시 확인, 이메일 인증 완료 후 10분까지 인정
     private void checkSignupEmailCode(String email, String code) {
         EmailVerification verification = emailVerificationRepository.findTopByEmailOrderByIdDesc(email)
                 .orElseThrow(() -> new InvalidStateException("이메일 인증을 다시 진행해 주세요."));
 
-        if (verification.getExpiresAt() == null || !verification.getExpiresAt().isAfter(LocalDateTime.now())) {
+        if (verification.getVerifiedAt() == null
+                || verification.getVerifiedAt().plusMinutes(10).isBefore(LocalDateTime.now())) {
             throw new InvalidStateException("이메일 인증을 다시 진행해 주세요.");
         }
         if (!verification.getCode().equals(code)) {
+            int nextAttempt = verification.getAttemptCount() + 1;
+            if (nextAttempt >= MAX_OTP_ATTEMPTS) {
+                emailVerificationRepository.delete(verification);
+            } else {
+                verification.setAttemptCount(nextAttempt);
+                emailVerificationRepository.save(verification);
+            }
             throw new InvalidStateException("이메일 인증을 다시 진행해 주세요.");
         }
 
@@ -357,15 +370,8 @@ public class AuthService {
         if (!request.newPassword().equals(request.confirmPassword())) {
             throw new InvalidStateException("새 비밀번호가 일치하지 않습니다.");
         }
+        validatePasswordPolicy(request.newPassword());
         String newPassword = request.newPassword();
-        long letters = newPassword.chars().filter(ch -> ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z').count();
-        long digits = newPassword.chars().filter(ch -> ch >= '0' && ch <= '9').count();
-        long special = newPassword.chars().filter(ch -> !(ch >= 'a' && ch <= 'z'
-                || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') && !Character.isWhitespace(ch)).count();
-        if (newPassword.length() < 12 || newPassword.length() > 20 || newPassword.chars().anyMatch(Character::isWhitespace)
-                || letters < 8 || letters > 12 || digits < 2 || digits > 4 || special < 1) {
-            throw new InvalidStateException("비밀번호 규칙을 확인해 주세요.");
-        }
         if (passwordEncoder.matches(newPassword, user.getPassword())) {
             throw new InvalidStateException("기존 비밀번호와 동일한 비밀번호로 변경할 수 없습니다.");
         }
@@ -484,13 +490,27 @@ public class AuthService {
 
     @Transactional
     public void sendVerificationEmail(String toEmail) {
-        // 1. 6자리 인증번호 생성 (000000 ~ 999999)
-        String verificationCode = String.format("%06d", ThreadLocalRandom.current().nextInt(1000000));
+        sendVerificationEmail(toEmail, "GENERAL");
+    }
+
+    @Transactional
+    public void sendVerificationEmail(String toEmail, String purpose) {
+        emailVerificationRepository.findTopByEmailOrderByIdDesc(toEmail).ifPresent(latest -> {
+            if (latest.getCreatedAt() != null
+                    && latest.getCreatedAt().plusSeconds(OTP_RESEND_COOLDOWN_SECONDS).isAfter(LocalDateTime.now())) {
+                throw new InvalidStateException("인증번호 재발송은 60초 후에 가능합니다.");
+            }
+        });
+
+        // 1. 6자리 인증번호 생성 (000000 ~ 999999, SecureRandom)
+        String verificationCode = String.format("%06d", OTP_RANDOM.nextInt(1_000_000));
 
         // 2. DB에 인증 정보 저장 (만료시간: 현재 시점 기준 3분 뒤)
         EmailVerification verification = new EmailVerification();
         verification.setEmail(toEmail);
         verification.setCode(verificationCode);
+        verification.setPurpose(purpose);
+        verification.setAttemptCount(0);
         verification.setExpiresAt(LocalDateTime.now().plusMinutes(3));
 
         emailVerificationRepository.save(verification);
@@ -520,8 +540,8 @@ public class AuthService {
         mailSender.send(message);
     }
 
-    // 이메일 인증번호 검증
-    @Transactional(readOnly = true)
+    // 이메일 인증번호 검증 (실패 횟수 5회 초과 시 폐기, 성공 시 verifiedAt 기록)
+    @Transactional(noRollbackFor = UnauthenticatedException.class)
     public void verifyEmailCode(EmailVerifyRequest emailVerifyRequest) {
         // 1. 해당 이메일로 발송된 가장 최신의 인증 정보 1건 조회 (id 내림차순)
         EmailVerification verification = emailVerificationRepository
@@ -533,10 +553,20 @@ public class AuthService {
             throw new UnauthenticatedException("인증번호가 만료되었습니다. 재발송하여 인증해주십쇼.");
         }
 
-        // 3. 인증번호 대조 확인
+        // 3. 인증번호 대조 확인 (5회 실패 시 폐기)
         if (!verification.getCode().equals(emailVerifyRequest.getCode())) {
+            int nextAttempt = verification.getAttemptCount() + 1;
+            if (nextAttempt >= MAX_OTP_ATTEMPTS) {
+                emailVerificationRepository.delete(verification);
+                throw new UnauthenticatedException("인증번호 입력 횟수를 초과했습니다. 다시 발송하여 인증해주세요.");
+            }
+            verification.setAttemptCount(nextAttempt);
+            emailVerificationRepository.save(verification);
             throw new UnauthenticatedException("인증번호가 일치하지 않습니다.");
         }
+
+        verification.setVerifiedAt(LocalDateTime.now());
+        emailVerificationRepository.save(verification);
     }
 
     // 아이디(이메일) 찾기
@@ -601,8 +631,10 @@ public class AuthService {
     }
 
     // 비밀번호 초기화
-    @Transactional
+    @Transactional(noRollbackFor = UnauthenticatedException.class)
     public void resetPassword(PasswordResetRequest passwordResetRequest) {
+        validatePasswordPolicy(passwordResetRequest.getPassword());
+
         // 1. 이메일 인증번호 재검증
         EmailVerification verification = emailVerificationRepository
                 .findTopByEmailOrderByIdDesc(passwordResetRequest.getEmail())
@@ -613,6 +645,13 @@ public class AuthService {
         }
 
         if (!verification.getCode().equals(passwordResetRequest.getCode())) {
+            int nextAttempt = verification.getAttemptCount() + 1;
+            if (nextAttempt >= MAX_OTP_ATTEMPTS) {
+                emailVerificationRepository.delete(verification);
+                throw new UnauthenticatedException("인증번호 입력 횟수를 초과했습니다. 다시 발송하여 인증해주세요.");
+            }
+            verification.setAttemptCount(nextAttempt);
+            emailVerificationRepository.save(verification);
             throw new UnauthenticatedException("인증번호가 일치하지 않습니다.");
         }
 
@@ -665,6 +704,20 @@ public class AuthService {
         }
 
         // 3. Google SMTP를 통한 인증번호 이메일 발송
-        sendVerificationEmail(emailCheckRequest.getEmail());
+        sendVerificationEmail(emailCheckRequest.getEmail(), "PASSWORD_RESET");
+    }
+
+    private void validatePasswordPolicy(String password) {
+        if (password == null || password.isBlank()) {
+            throw new InvalidStateException("비밀번호 규칙을 확인해 주세요.");
+        }
+        long letters = password.chars().filter(ch -> ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z').count();
+        long digits = password.chars().filter(ch -> ch >= '0' && ch <= '9').count();
+        long special = password.chars().filter(ch -> !(ch >= 'a' && ch <= 'z'
+                || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') && !Character.isWhitespace(ch)).count();
+        if (password.length() < 12 || password.length() > 20 || password.chars().anyMatch(Character::isWhitespace)
+                || letters < 8 || letters > 12 || digits < 2 || digits > 4 || special < 1) {
+            throw new InvalidStateException("비밀번호 규칙을 확인해 주세요.");
+        }
     }
 }

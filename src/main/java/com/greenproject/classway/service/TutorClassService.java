@@ -10,10 +10,15 @@ import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ClassType;
 import com.greenproject.classway.global.ReservationStatus;
 import com.greenproject.classway.global.TutorApprovalStatus;
+import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.*;
 import com.greenproject.classway.service.file.FileStorageService;
 import com.greenproject.classway.service.file.FileValidator;
 import lombok.RequiredArgsConstructor;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.safety.Safelist;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -258,7 +263,7 @@ public class TutorClassService {
         clazz.setCategory(category);
         clazz.setTitle(request.getTitle().trim());
         clazz.setSummary(request.getSummary().trim());
-        clazz.setDescription(request.getDescription());
+        clazz.setDescription(sanitizeHtml(request.getDescription()));
         clazz.setClassType(request.getClassType());
         clazz.setPrice(request.getPrice());
         clazz.setSalePrice(salePrice);
@@ -575,7 +580,7 @@ public class TutorClassService {
 
         // 3-3. DRAFT, PUBLISHED, HIDDEN 공통 수정 가능 항목: 한 줄 소개, 상세 소개, 수업 장소, 배너 이미지
         clazz.setSummary(request.getSummary().trim());
-        clazz.setDescription(request.getDescription());
+        clazz.setDescription(sanitizeHtml(request.getDescription()));
 
         if (clazz.getClassType() == ClassType.OFFLINE) {
             if (request.getAddress() == null || request.getAddress().isBlank()) {
@@ -603,6 +608,14 @@ public class TutorClassService {
         classEntityRepository.save(clazz);
     }
 
+    private String sanitizeHtml(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        return Jsoup.clean(raw, "", Safelist.relaxed().addTags("s", "hr"),
+                new Document.OutputSettings().prettyPrint(false));
+    }
+
     /**
      * 공통: 승인된 강사 검증 헬퍼 메서드
      */
@@ -613,6 +626,10 @@ public class TutorClassService {
 
         Tutor tutor = tutorRepository.findByUser_Email(email)
                 .orElseThrow(() -> new AuthorizationFailureException("강사로 등록된 회원이 아닙니다."));
+
+        if (tutor.getUser().getRole() != UserRole.TUTOR || tutor.getUser().getStatus() != UserState.ACTIVE) {
+            throw new AuthorizationFailureException("승인된 활성 강사 계정만 이용할 수 있습니다.");
+        }
 
         if (tutor.getApprovalStatus() != TutorApprovalStatus.APPROVED) {
             throw new AuthorizationFailureException("승인 완료된 강사만 이용할 수 있습니다.");

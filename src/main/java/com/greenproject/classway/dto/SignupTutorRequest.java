@@ -28,7 +28,7 @@ public class SignupTutorRequest {
     private String email_code;          // 이메일 인증번호 (가입 때 서버가 다시 확인)
 
     @NotBlank
-    @Size(max = 20)
+    @Size(min = 12, max = 20, message = "비밀번호는 12~20자여야 합니다.")
     private String password;            // 비밀번호 해시 (소셜 가입자는 비어 있음)
 
     @NotBlank

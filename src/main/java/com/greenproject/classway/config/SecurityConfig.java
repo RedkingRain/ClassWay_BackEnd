@@ -1,5 +1,6 @@
 package com.greenproject.classway.config;
 
+import com.greenproject.classway.security.CookieCsrfOriginFilter;
 import com.greenproject.classway.security.JwtAccessDeniedHandler;
 import com.greenproject.classway.security.JwtAuthenticationEntryPoint;
 import com.greenproject.classway.security.JwtAuthenticationFilter;
@@ -32,6 +33,7 @@ import java.util.List;
 @EnableMethodSecurity
 public class SecurityConfig {
     private final JwtAuthenticationFilter authenticationFilter;
+    private final CookieCsrfOriginFilter cookieCsrfOriginFilter;
     private final JwtAuthenticationEntryPoint authenticationEntryPoint;
     private final JwtAccessDeniedHandler accessDeniedHandler;
 
@@ -99,10 +101,14 @@ public class SecurityConfig {
                     .permitAll()
                     // ALB 헬스 체크 허용
                     .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                    // 강사 신청·재신청 조회 및 제출은 로그인 회원 허용, 나머지 강사 API는 TUTOR 권한 필요
+                    .requestMatchers("/tutor/application", "/tutor/application/**").authenticated()
+                    .requestMatchers("/tutor/**").hasRole("TUTOR")
                     // 관리자 API 1차 방어선 (ADMIN 권한 필요)
                     .requestMatchers("/admin/**").hasRole("ADMIN")
                     .anyRequest().authenticated() // 나머지 모든 요청은 인증 필요
-            ).addFilterBefore(authenticationFilter, UsernamePasswordAuthenticationFilter.class);
+            ).addFilterBefore(cookieCsrfOriginFilter, UsernamePasswordAuthenticationFilter.class)
+             .addFilterBefore(authenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
