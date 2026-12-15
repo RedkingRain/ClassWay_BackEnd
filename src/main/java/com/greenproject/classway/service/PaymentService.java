@@ -382,7 +382,7 @@ public class PaymentService {
                     .body(TossApproveResponse.class);
 
             // CASE 1: 승인 성공 -> DB 예약 확정 처리 (독립 트랜잭션 보장)
-            return completeReservationInTx(order, payment, request.getPaymentKey(), tossResponse);
+            return completeReservationSafely(order, payment, request.getPaymentKey(), tossResponse);
 
         } catch (HttpStatusCodeException e) {
             // CASE 2: 토스 승인 거절 (4xx/5xx)
@@ -406,7 +406,11 @@ public class PaymentService {
             if ("ALREADY_PROCESSED_PAYMENT".equalsIgnoreCase(errorCode)) {
                 TossApproveResponse checkResponse = fetchTossPaymentSingle(order.getOrderNo());
                 if (checkResponse != null && "DONE".equalsIgnoreCase(checkResponse.getStatus())) {
-                    return completeReservationInTx(order, payment, request.getPaymentKey(), checkResponse);
+                    return completeReservationSafely(order, payment, request.getPaymentKey(), checkResponse);
+                }
+                if (checkResponse == null) {
+                    handlePaymentInProgress(payment, request.getPaymentKey());
+                    return buildProcessingResponse(order);
                 }
             }
 
@@ -436,30 +440,33 @@ public class PaymentService {
             TossApproveResponse checkResponse = fetchTossPaymentSingle(order.getOrderNo());
 
             if (checkResponse != null && "DONE".equalsIgnoreCase(checkResponse.getStatus())) {
-                return completeReservationInTx(order, payment, request.getPaymentKey(), checkResponse);
+                return completeReservationSafely(order, payment, request.getPaymentKey(), checkResponse);
             }
 
             // 조회도 불가한 경우: IN_PROGRESS 유지
             handlePaymentInProgress(payment, request.getPaymentKey());
-            return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
-                    .amount(order.getFinalAmount())
-                    .status("PROCESSING")
-                    .paymentStatus("처리 중")
-                    .message("결제가 처리 중입니다. 잠시 후 상태를 다시 확인해 주세요.")
-                    .build();
-
-        } catch (RuntimeException e) {
-            // CASE 4: 토스 승인 이후 DB 확정 처리 중 예기치 못한 예외 -> FAILED로 덮지 않고 PROCESSING 유지
-            log.error("[PaymentConfirm] 승인 후 확정 처리 중 예외 발생 -> PROCESSING 유지: orderNo={}", order.getOrderNo(), e);
-            return ConfirmResponse.builder()
-                    .orderNo(order.getOrderNo())
-                    .amount(order.getFinalAmount())
-                    .status("PROCESSING")
-                    .paymentStatus("처리 중")
-                    .message("결제가 처리 중입니다. 잠시 후 상태를 다시 확인해 주세요.")
-                    .build();
+            return buildProcessingResponse(order);
         }
+    }
+
+    // 토스 승인 성공 확인 후 DB 확정 처리에만 예외 격리 적용 (승인 전 예외는 그대로 전파)
+    private ConfirmResponse completeReservationSafely(Order order, Payment payment, String paymentKey, TossApproveResponse tossResponse) {
+        try {
+            return completeReservationInTx(order, payment, paymentKey, tossResponse);
+        } catch (RuntimeException e) {
+            log.error("[PaymentConfirm] 승인 후 확정 처리 중 예외 발생 -> PROCESSING 유지: orderNo={}", order.getOrderNo(), e);
+            return buildProcessingResponse(order);
+        }
+    }
+
+    private ConfirmResponse buildProcessingResponse(Order order) {
+        return ConfirmResponse.builder()
+                .orderNo(order.getOrderNo())
+                .amount(order.getFinalAmount())
+                .status("PROCESSING")
+                .paymentStatus("처리 중")
+                .message("결제가 처리 중입니다. 잠시 후 상태를 다시 확인해 주세요.")
+                .build();
     }
 
     // [독립 트랜잭션] DB 예약 확정 및 정원 초과 시 토스 자동 롤백
