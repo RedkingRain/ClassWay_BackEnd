@@ -29,7 +29,7 @@ jobs:
     steps:
       # Step 1. 소스 코드 및 전체 Git 커밋 히스토리 내려받기
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0          # ★ 필수: 기본값(1)이면 최근 1개 커밋만 가져오므로,
                                   #        PR 내 모든 커밋과 과거 기록까지 빠짐없이 검사하기 위해 0으로 설정
