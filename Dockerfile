@@ -12,6 +12,9 @@ RUN apk update && apk upgrade --no-cache && apk add --no-cache tzdata
 # 실행 가능한 Fat JAR만 복사 (*-plain.jar는 .dockerignore에서 제외됨)
 COPY build/libs/*-SNAPSHOT.jar app.jar
 
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup && chown -R appuser:appgroup /app
+USER appuser
+
 # ECS awsvpc 및 ALB Target Group(classway-tg) 헬스체크/트래픽 포트
 EXPOSE 8080
 

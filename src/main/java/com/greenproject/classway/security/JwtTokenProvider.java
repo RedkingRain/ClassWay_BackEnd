@@ -72,7 +72,7 @@ public class JwtTokenProvider {
                 .getBody()
                 .get("tokenType", String.class);
 
-            return tokenType.equals("ACCESS");
+            return "ACCESS".equals(tokenType);
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
@@ -88,7 +88,7 @@ public class JwtTokenProvider {
                 .getBody()
                 .get("tokenType", String.class);
 
-            return tokenType.equals("REFRESH");
+            return "REFRESH".equals(tokenType);
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
@@ -141,6 +141,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .addClaims(claims)
+                .setId(UUID.randomUUID().toString())
                 .claim("tokenType", "SOCIAL_FLOW")
                 .setIssuedAt(now)
                 .setExpiration(expiry)
@@ -150,6 +151,31 @@ public class JwtTokenProvider {
 
     // 소셜 인증 진행 토큰 읽기, 위조, 만료, 다른 종류 토큰이면 null
     public Claims getSocialFlowClaims(String token) {
+        return getFlowClaims(token, "SOCIAL_FLOW");
+    }
+
+    // 패스워드리스 로그인 진행 토큰 생성, 인증 서버 요청이 끝나는 term초 뒤 만료
+    public String generatePasswordlessFlowToken(int userId, String sessionId, int termSeconds) {
+        Date now = new Date();
+        Date expiry = new Date(now.getTime() + termSeconds * 1000L);
+
+        return Jwts.builder()
+                .claim("userId", userId)
+                .claim("sessionId", sessionId)
+                .claim("tokenType", "PASSWORDLESS")
+                .setIssuedAt(now)
+                .setExpiration(expiry)
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    // 패스워드리스 로그인 진행 토큰 읽기, 위조, 만료, 다른 종류 토큰이면 null
+    public Claims getPasswordlessFlowClaims(String token) {
+        return getFlowClaims(token, "PASSWORDLESS");
+    }
+
+    // 다른 흐름의 토큰을 넣어 통과하지 못하게 종류까지 확인
+    private Claims getFlowClaims(String token, String tokenType) {
         try {
             Claims claims = Jwts.parserBuilder()
                     .setSigningKey(key)
@@ -157,7 +183,7 @@ public class JwtTokenProvider {
                     .parseClaimsJws(token)
                     .getBody();
 
-            if (!"SOCIAL_FLOW".equals(claims.get("tokenType", String.class))) {
+            if (!tokenType.equals(claims.get("tokenType", String.class))) {
                 return null;
             }
             return claims;

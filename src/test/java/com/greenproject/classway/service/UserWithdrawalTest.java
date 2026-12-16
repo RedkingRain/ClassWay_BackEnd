@@ -38,7 +38,8 @@ class UserWithdrawalTest {
     private final AdminMemberRepository members = mock(AdminMemberRepository.class);
     private final ReservationRepository reservations = mock(ReservationRepository.class);
     private final RefreshTokenRepository tokens = mock(RefreshTokenRepository.class);
-    private final UserService service = new UserService(users, mock(FileStorageService.class), members, reservations, tokens);
+    private final UserService service = new UserService(users, mock(FileStorageService.class),
+            mock(com.greenproject.classway.service.file.FileValidator.class), members, reservations, tokens);
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }

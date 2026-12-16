@@ -4,17 +4,22 @@ import com.greenproject.classway.dto.ApiResponse;
 import com.greenproject.classway.exceptions.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  *  [전역 예외 처리기]
@@ -34,24 +39,25 @@ public class GlobalExceptionHandler {
     // 요청한 데이터, 있어야 할 데이터가 없을 때 공통 처리(404)
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotFound(ResourceNotFoundException e) {
-        log.error(e.getMessage(), e);
+        log.warn("404 ResourceNotFound: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.fail(e.getMessage()));
     }
 
     // 인증 정보가 없거나 적절하지 않을 때 공통 처리(사용자 정의 에러 - UnauthenticatedException)(401)
     @ExceptionHandler(UnauthenticatedException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnauthenticated(UnauthenticatedException e) {
-        log.error(e.getMessage(), e);
+        log.warn("401 Unauthenticated: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail(e.getMessage()));
     }
 
-    // Validator 등 입력 검증 과정에서 문제 발생 시 공통 처리(400)
+    // Validator 등 입력 검증 과정에서 문제 발생 시 공통 처리(400) - 비밀번호 등 거절 값(rejected value)은 로그에 남기지 않음
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<String>> handleValidationError(MethodArgumentNotValidException e) {
-        log.error(e.getMessage(), e);
+        List<FieldError> errors = e.getBindingResult().getFieldErrors();
+        List<String> fields = errors.stream().map(FieldError::getField).toList();
+        log.warn("400 Validation failed fields={}", fields);
 
         String resultMessage = "";
-        List<FieldError> errors = e.getBindingResult().getFieldErrors();
         for (FieldError error : errors) {
             resultMessage = resultMessage + error.getField() + "은(는)" + error.getDefaultMessage() + "\n";
         }
@@ -61,7 +67,7 @@ public class GlobalExceptionHandler {
     // 요청 본문(body)이 없거나 JSON 형식이 깨졌을 때 공통 처리(400)
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<String>> handleNotReadable(HttpMessageNotReadableException e) {
-        log.error(e.getMessage(), e);
+        log.warn("400 MessageNotReadable: {}", e.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.fail("요청 본문이 없거나 형식이 올바르지 않습니다."));
     }
@@ -69,7 +75,7 @@ public class GlobalExceptionHandler {
     // DB에서 고유값이 중복되어 저장에 실패하거나, 존재하지 않는 외채키 이용해 데이터 생성 시도등 문제 상황 공통 처리(400)
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<String>> handleDataConflict(DataIntegrityViolationException e) {
-        log.error(e.getMessage(), e);
+        log.warn("400 DataIntegrityViolation: {}", e.getMostSpecificCause().getMessage());
 
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.fail("중복되거나 저장할 수 없는 데이터입니다."));
@@ -79,16 +85,37 @@ public class GlobalExceptionHandler {
     // TODO::JMT 로그인 구현 후 불필요
     @ExceptionHandler(ResourceConflictException.class)
     public ResponseEntity<ApiResponse<String>> handleConflict(ResourceConflictException e) {
-        log.error(e.getMessage(), e);
+        log.warn("409 ResourceConflict: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.fail(e.getMessage()));
     }
 
     // 요청 값 형식이 틀렸을 때 (예: ?categoryId=abc) 공통 처리(400)
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiResponse<String>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
-        log.error(e.getMessage(), e);
+        log.warn("400 TypeMismatch: parameter={}", e.getName());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.fail(e.getName() + " 값의 형식이 올바르지 않습니다."));
+    }
+
+    // 지원하지 않는 HTTP 메서드로 요청했을 때 공통 처리(405)
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
+        log.warn("405 MethodNotSupported: method={}", e.getMethod());
+        HttpHeaders headers = new HttpHeaders();
+        Set<HttpMethod> supportedMethods = e.getSupportedHttpMethods();
+        if (supportedMethods != null && !supportedMethods.isEmpty()) {
+            headers.setAllow(supportedMethods);
+        }
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .headers(headers)
+                .body(ApiResponse.fail("지원하지 않는 요청 방식입니다."));
+    }
+
+    // 없는 주소로 요청했을 때 공통 처리(404)
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException e) {
+        log.warn("없는 주소 요청 - {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.fail("존재하지 않는 주소입니다."));
     }
 
     // 이 외의 예외들은 모두 여기서 공통 처리(500)
@@ -102,21 +129,21 @@ public class GlobalExceptionHandler {
     // 작업 실행 권한이 없을 때(403)
     @ExceptionHandler(AuthorizationFailureException.class)
     public ResponseEntity<ApiResponse<String>> handleForbidden(AuthorizationFailureException e) {
-        log.error(e.getMessage(), e);
+        log.warn("403 Forbidden: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.fail(e.getMessage()));
     }
 
     // (400)
     @ExceptionHandler(InvalidStateException.class)
     public ResponseEntity<ApiResponse<String>> handleBadRequest(InvalidStateException e) {
-        log.error(e.getMessage(), e);
+        log.warn("400 InvalidState: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.fail(e.getMessage()));
     }
 
     // 업로드 파일이 application.properties의 multipart 크기 제한을 넘었을 때(413)
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<String>> handleMaxUploadSize(MaxUploadSizeExceededException e) {
-        log.error(e.getMessage(), e);
+        log.warn("413 MaxUploadSizeExceeded: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
                 .body(ApiResponse.fail("업로드 크기가 초과되었습니다. (파일당 10MB, 최대 30MB까지)"));
     }

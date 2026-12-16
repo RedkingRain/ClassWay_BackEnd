@@ -84,6 +84,9 @@ public class AdminMemberService {
         if (member.getRole() == requestedRole) {
             return new AdminMemberResponse(member);
         }
+        if (requestedRole == UserRole.ADMIN && member.getProvider() != UserProvider.LOCAL) {
+            throw new ResourceConflictException("소셜 가입 회원은 관리자로 변경할 수 없습니다.");
+        }
         if (requestedRole == UserRole.TUTOR) {
             boolean approvedTutor = tutorRepository.findByUserId(userId)
                     .map(tutor -> tutor.getApprovalStatus() == TutorApprovalStatus.APPROVED)

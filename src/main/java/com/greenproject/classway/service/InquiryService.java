@@ -14,6 +14,9 @@ import com.greenproject.classway.repository.InquiryRepository;
 import com.greenproject.classway.repository.UserRepository;
 import com.greenproject.classway.service.file.FileStorageService;
 import lombok.RequiredArgsConstructor;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.safety.Safelist;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,17 +40,25 @@ public class InquiryService {
     private final InquiryFileRepository inquiryFileRepository;
     private final UserRepository userRepository;
     private final FileStorageService fileStorageService;
+    private final com.greenproject.classway.service.file.FileValidator fileValidator;
 
     @Transactional
     public void createInquiry(InquiryCreateRequest request) {
         List<MultipartFile> files = getValidFiles(request.getFiles());
         User user = getLoginUser();
 
+        String safeContent = Jsoup.clean(request.getContent().trim(), "",
+                Safelist.relaxed().addTags("s", "hr"),
+                new Document.OutputSettings().prettyPrint(false));
+        if (Jsoup.parse(safeContent).text().isBlank()) {
+            throw new InvalidStateException("문의 내용을 입력해주세요.");
+        }
+
         Inquiry inquiry = new Inquiry();
         inquiry.setUser(user);
         inquiry.setCategory(request.getCategory());
         inquiry.setTitle(request.getTitle().trim());
-        inquiry.setContent(request.getContent().trim());
+        inquiry.setContent(safeContent);
         String orderNo = request.getOrderNo();
         inquiry.setOrderNo(orderNo == null || orderNo.isBlank() ? null : orderNo.trim());
         inquiryRepository.save(inquiry);
@@ -94,20 +105,12 @@ public class InquiryService {
         for (MultipartFile file : files) {
             if (file.isEmpty()) continue;
 
-            String name = file.getOriginalFilename();
-            // 저장 코드가 원래 이름을 경로에 붙이므로 폴더를 벗어나는 이름(../)을 막음
-            if (name == null || name.length() > MAX_FILE_NAME_LENGTH
-                    || name.contains("/") || name.contains("\\") || name.contains("..")) {
-                throw new InvalidStateException("파일 이름이 올바르지 않습니다.");
-            }
-
-            String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-            if (!ALLOWED_EXTENSIONS.contains(extension)) {
-                throw new InvalidStateException("JPG, PNG, PDF 파일만 첨부할 수 있습니다.");
-            }
-            if (file.getSize() > MAX_FILE_SIZE) {
-                throw new InvalidStateException("파일은 10MB까지 첨부할 수 있습니다.");
-            }
+            fileValidator.validateDocumentOrImageFile(
+                    file,
+                    MAX_FILE_SIZE,
+                    MAX_FILE_NAME_LENGTH,
+                    "10MB 이하의 JPG, PNG, PDF 파일만 첨부할 수 있습니다."
+            );
             result.add(file);
         }
 

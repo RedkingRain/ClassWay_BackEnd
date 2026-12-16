@@ -2,14 +2,12 @@ package com.greenproject.classway.service;
 
 import com.greenproject.classway.dto.AdminClassStatusRequest;
 import com.greenproject.classway.entity.ClassEntity;
-import com.greenproject.classway.entity.ClassSchedule;
 import com.greenproject.classway.entity.Tutor;
 import com.greenproject.classway.entity.User;
 import com.greenproject.classway.exceptions.ResourceConflictException;
 import com.greenproject.classway.global.AlarmType;
 import com.greenproject.classway.global.ClassStatus;
 import com.greenproject.classway.global.ClassType;
-import com.greenproject.classway.global.ScheduleStatus;
 import com.greenproject.classway.global.UserRole;
 import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.CategoryRepository;
@@ -29,10 +27,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Optional;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -113,16 +109,12 @@ class AdminClassServiceTest {
     void 오프라인_판매_중지는_남은_회차를_취소하고_환불_작업을_시작한다() {
         clazz.setStatus(ClassStatus.PUBLISHED);
         clazz.setClassType(ClassType.OFFLINE);
-        ClassSchedule schedule = new ClassSchedule();
-        schedule.setStatus(ScheduleStatus.FULL);
         when(classEntityRepository.findById(7)).thenReturn(Optional.of(clazz));
         when(classEntityRepository.changeStatus(7, ClassStatus.PUBLISHED, ClassStatus.STOPPED)).thenReturn(1);
-        when(classScheduleRepository.findUpcomingSchedules(eq(7), any(), eq(List.of(ScheduleStatus.OPEN, ScheduleStatus.FULL))))
-                .thenReturn(List.of(schedule));
 
         service.changeStatus(7, new AdminClassStatusRequest(ClassStatus.PUBLISHED, ClassStatus.STOPPED));
 
-        assertEquals(ScheduleStatus.CANCELED, schedule.getStatus());
+        verify(classScheduleRepository).cancelUpcomingSchedules(eq(7), any());
         verify(eventPublisher).publishEvent(new AdminClassStoppedEvent(7));
     }
 }

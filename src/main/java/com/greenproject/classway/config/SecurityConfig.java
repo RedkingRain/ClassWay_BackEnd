@@ -1,5 +1,6 @@
 package com.greenproject.classway.config;
 
+import com.greenproject.classway.security.CookieCsrfOriginFilter;
 import com.greenproject.classway.security.JwtAccessDeniedHandler;
 import com.greenproject.classway.security.JwtAuthenticationEntryPoint;
 import com.greenproject.classway.security.JwtAuthenticationFilter;
@@ -32,6 +33,7 @@ import java.util.List;
 @EnableMethodSecurity
 public class SecurityConfig {
     private final JwtAuthenticationFilter authenticationFilter;
+    private final CookieCsrfOriginFilter cookieCsrfOriginFilter;
     private final JwtAuthenticationEntryPoint authenticationEntryPoint;
     private final JwtAccessDeniedHandler accessDeniedHandler;
 
@@ -61,7 +63,7 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
             )
             .authorizeHttpRequests(auth -> auth
-                    // 로그인, 회원가입, 토큰 재발급, 중복확인, 아이디 찾기, 비밀번호 초기화, 소셜 인증 허용
+                    // 로그인, 회원가입, 토큰 재발급, 중복확인, 아이디 찾기, 비밀번호 초기화, 소셜 인증, 패스워드리스 로그인 허용
                     .requestMatchers(
                             "/auth/signup/student",
                             "/auth/signup/tutor",
@@ -74,7 +76,12 @@ public class SecurityConfig {
                             "/auth/find_email",
                             "/auth/password_reset",
                             "/auth/password_reset/check_email",
-                            "/auth/social/**"
+                            "/auth/social/**",
+                            "/auth/passwordless/login",
+                            "/auth/passwordless/result",
+                            "/auth/passwordless/cancel",
+                            "/auth/passwordless/reset/send_code",
+                            "/auth/passwordless/reset"
                     )
                     .permitAll()
                     // 메인페이지 배너, 후기는 비로그인도 조회 가능
@@ -92,12 +99,16 @@ public class SecurityConfig {
                     // 비로그인도 볼 수 있는 약관 조회 API
                     .requestMatchers(HttpMethod.GET, "/terms/**")
                     .permitAll()
-                    // ALB 헬스 체크 허용
-                    .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                    // ALB 헬스 체크 허용 (readiness 프로브 전환 호환)
+                    .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/readiness").permitAll()
+                    // 강사 신청·재신청 조회 및 제출은 로그인 회원 허용, 나머지 강사 API는 TUTOR 권한 필요
+                    .requestMatchers("/tutor/application", "/tutor/application/**").authenticated()
+                    .requestMatchers("/tutor/**").hasRole("TUTOR")
                     // 관리자 API 1차 방어선 (ADMIN 권한 필요)
                     .requestMatchers("/admin/**").hasRole("ADMIN")
                     .anyRequest().authenticated() // 나머지 모든 요청은 인증 필요
-            ).addFilterBefore(authenticationFilter, UsernamePasswordAuthenticationFilter.class);
+            ).addFilterBefore(cookieCsrfOriginFilter, UsernamePasswordAuthenticationFilter.class)
+             .addFilterBefore(authenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

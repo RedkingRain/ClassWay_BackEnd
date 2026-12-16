@@ -40,7 +40,8 @@ class PasswordChangeTest {
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final AuthService service = new AuthService(users, mock(TutorRepository.class), tokens, blacklist,
             mock(TutorsCareerFileRepository.class), mock(AuthenticationManager.class), tokenProvider, encoder,
-            mock(FileStorageService.class), mock(EmailVerificationRepository.class), mock(JavaMailSender.class));
+            mock(FileStorageService.class), mock(com.greenproject.classway.service.file.FileValidator.class),
+            mock(EmailVerificationRepository.class), mock(JavaMailSender.class));
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }

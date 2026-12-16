@@ -35,11 +35,11 @@ jobs:
     steps:
       # Step 1. GitHub 레포지토리의 최신 main 소스 코드 내려받기
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Step 2. Java 21(Temurin) 설치 및 Gradle 빌드 캐시 활성화
       - name: JDK 21 준비 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -51,68 +51,84 @@ jobs:
           chmod +x gradlew
           ./gradlew clean build --no-daemon
 
-      # Step 4. AWS OIDC 로그인 (영구 키 없이 GitHub Secrets의 Role ARN으로 1시간짜리 임시 권한 획득)
-      - name: AWS OIDC 로그인
-        uses: aws-actions/configure-aws-credentials@v4
+      # Step 4. Trivy 파일시스템 스캔 (소스·의존성·Dockerfile 설정 오류를 도커 빌드 전에 차단)
+      - name: Trivy 파일시스템 취약점 검사
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,misconfig,secret'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
 
-      # Step 5. Amazon ECR 로그인 (레지스트리 주소를 출력값으로 받아옴)
-      - name: ECR 로그인
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      # Step 6. Docker 이미지 빌드 (latest 대신 커밋 SHA를 태그로 사용해 버전 추적 및 롤백 명확화)
+      # Step 5. Docker 이미지 빌드 (AWS 로그인 전 로컬 태그로 먼저 빌드)
       - name: 도커 빌드 (커밋 SHA 태그)
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${IMAGE_TAG}"
-          docker build -t "$IMAGE_URI" .
-          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
+          LOCAL_IMAGE="${{ env.ECR_REPOSITORY }}:${IMAGE_TAG}"
+          docker build -t "$LOCAL_IMAGE" .
+          echo "LOCAL_IMAGE=$LOCAL_IMAGE" >> $GITHUB_ENV
 
-      # Step 7. Trivy 보안 취약점 스캔 (ECR 푸시 전에 검사해 취약한 이미지 업로드 차단)
+      # Step 6. Trivy 보안 취약점 스캔 (AWS 로그인/ECR 푸시 전에 검사해 취약한 이미지 차단)
       - name: Trivy 이미지 취약점 검사
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ env.IMAGE_URI }}
+          image-ref: ${{ env.LOCAL_IMAGE }}
           format: 'table'
           exit-code: '1'            # 취약점 발견 시 워크플로우 실패(exit 1) 처리
           ignore-unfixed: true      # 아직 패치가 나오지 않은 취약점은 제외
           severity: 'CRITICAL,HIGH' # 치명적(CRITICAL)·높음(HIGH) 등급 취약점만 차단
 
-      # Step 8. 검증 통과한 Docker 이미지를 ECR에 푸시
-      - name: ECR 푸시
-        run: docker push "${{ env.IMAGE_URI }}"
+      # Step 7. AWS OIDC 로그인 (영구 키 없이 GitHub Secrets의 Role ARN으로 1시간짜리 임시 권한 획득)
+      - name: AWS OIDC 로그인
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-      # Step 9. 현재 ECS에 등록된 최신 Task Definition(환경변수·S3 .env·로깅 설정 등) 내려받기
+      # Step 8. Amazon ECR 로그인 (레지스트리 주소를 출력값으로 받아옴)
+      - name: ECR 로그인
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+
+      # Step 9. 검증 통과한 Docker 이미지에 ECR 주소를 태깅하고 푸시
+      - name: ECR 푸시
+        run: |
+          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}"
+          docker tag "${{ env.LOCAL_IMAGE }}" "$IMAGE_URI"
+          docker push "$IMAGE_URI"
+          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
+
+      # Step 10. 현재 ECS에 등록된 최신 Task Definition(환경변수·S3 .env·로깅 설정 등) 내려받기
       - name: 현재 Task Definition 다운로드
         run: |
           aws ecs describe-task-definition \
             --task-definition ${{ env.ECS_TASK_DEFINITION }} \
             --query taskDefinition > task-def.json
 
-      # Step 10. 기존 Task Definition의 나머지 설정은 그대로 두고 이미지 주소만 새 SHA 이미지로 교체
+      # Step 11. 기존 Task Definition의 나머지 설정은 그대로 두고 이미지 주소만 새 SHA 이미지로 교체
       - name: 새 이미지로 Task Definition 렌더링
         id: render-td
-        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7 # v1
         with:
           task-definition: task-def.json
           container-name: ${{ env.CONTAINER_NAME }}
           image: ${{ env.IMAGE_URI }}
 
-      # Step 11. 새 Task Definition 리비전 등록 및 ECS 서비스 무중단 롤링 배포 + 안정화 대기
+      # Step 12. 새 Task Definition 리비전 등록 및 ECS 서비스 무중단 롤링 배포 + 안정화 대기
       - name: ECS 롤링 배포 및 안정화 대기
         id: deploy-ecs
-        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b # v2
         with:
           task-definition: ${{ steps.render-td.outputs.task-definition }}
           service: ${{ env.ECS_SERVICE }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true  # 새 태스크가 ALB 헬스체크를 통과하고 기존 태스크가 내려갈 때까지 대기
 
-      # Step 12. 서킷 브레이커 롤백 감지
+      # Step 13. 서킷 브레이커 롤백 감지
       # (배포 실패로 이전 리비전으로 자동 롤백되어도 wait-for-service-stability는 성공으로 끝날 수 있어,
       #  실제 서비스에 적용된 리비전과 방금 배포한 리비전이 일치하는지 한 번 더 검증합니다.)
       - name: 실행 중 리비전 확인 (롤백 시 실패 처리)

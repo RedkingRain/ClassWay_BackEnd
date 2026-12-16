@@ -53,18 +53,23 @@ public class OrderExpirationScheduler {
         }
 
         for (Order order : expiredOrders) {
-            Payment payment = paymentRepository.findByOrder(order).orElse(null);
-            // 승인 확인 중(IN_PROGRESS)이거나 완료(DONE)된 주문은 만료 스킵 (syncPendingInProgressOrders에서 처리)
-            if (payment != null && (payment.getStatus() == PaymentStatus.IN_PROGRESS || payment.getStatus() == PaymentStatus.DONE)) {
+            Order lockedOrder = orderRepository.findByOrderNoWithLock(order.getOrderNo()).orElse(null);
+            if (lockedOrder == null || lockedOrder.getStatus() != OrderStatus.PENDING) {
+                continue;
+            }
+
+            Payment payment = paymentRepository.findByOrder(lockedOrder).orElse(null);
+            // READY 상태가 아닌 결제(IN_PROGRESS, DONE 등)는 만료 스킵
+            if (payment != null && payment.getStatus() != PaymentStatus.READY) {
                 continue;
             }
 
             // 1. 주문 상태 EXPIRED
-            order.setStatus(OrderStatus.EXPIRED);
-            orderRepository.save(order);
+            lockedOrder.setStatus(OrderStatus.EXPIRED);
+            orderRepository.save(lockedOrder);
 
             // 2. 주문 상품 상태 EXPIRED (오프라인 정원 자동 반환)
-            List<OrderItem> items = orderItemRepository.findByOrder(order);
+            List<OrderItem> items = orderItemRepository.findByOrder(lockedOrder);
             for (OrderItem item : items) {
                 item.setStatus(OrderItemStatus.EXPIRED);
             }
@@ -77,12 +82,12 @@ public class OrderExpirationScheduler {
                 paymentRepository.save(payment);
             }
 
-            log.info("[OrderExpirationScheduler] 10분 유효시간 만료 주문 처리 완료: orderNo={}", order.getOrderNo());
+            log.info("[OrderExpirationScheduler] 10분 유효시간 만료 주문 처리 완료: orderNo={}", lockedOrder.getOrderNo());
         }
     }
 
     public void syncPendingInProgressOrders() {
-        List<Payment> inProgressPayments = paymentRepository.findByStatus(PaymentStatus.IN_PROGRESS);
+        List<Payment> inProgressPayments = paymentRepository.findByStatusWithOrder(PaymentStatus.IN_PROGRESS);
         if (inProgressPayments.isEmpty()) {
             return;
         }

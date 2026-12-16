@@ -4,6 +4,7 @@ import com.greenproject.classway.entity.OrderItem;
 import com.greenproject.classway.repository.OrderItemRepository;
 import com.greenproject.classway.service.AdminClassRefundService;
 import com.greenproject.classway.service.AdminClassStoppedEvent;
+import com.greenproject.classway.service.TutorScheduleCanceledEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -26,10 +27,15 @@ public class AdminClassRefundScheduler {
         refundItems(orderItemRepository.findPaidStoppedItems(event.classId()));
     }
 
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onScheduleCanceled(TutorScheduleCanceledEvent event) {
+        refundItems(orderItemRepository.findPaidCanceledItems(null, event.scheduleId()));
+    }
+
     @Scheduled(cron = "0 * * * * *", zone = "Asia/Seoul")
     @SchedulerLock(name = "AdminClassRefundScheduler_retry", lockAtLeastFor = "15s", lockAtMostFor = "50s")
     public void retryIncompleteRefunds() {
-        refundItems(orderItemRepository.findPaidStoppedItems(null));
+        refundItems(orderItemRepository.findPaidCanceledItems(null, null));
     }
 
     private void refundItems(List<OrderItem> items) {
@@ -37,7 +43,7 @@ public class AdminClassRefundScheduler {
             try {
                 refundService.refundFutureReservation(item.getOrderItemId());
             } catch (Exception e) {
-                log.error("관리자 판매 중지 환불 재시도 필요: orderItemId={}", item.getOrderItemId(), e);
+                log.error("취소 회차 환불 재시도 필요: orderItemId={}", item.getOrderItemId(), e);
             }
         }
     }

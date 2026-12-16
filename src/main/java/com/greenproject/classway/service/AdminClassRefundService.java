@@ -33,11 +33,13 @@ public class AdminClassRefundService {
                 .orElseThrow(() -> new InvalidStateException("환불할 주문을 찾을 수 없습니다."));
         entityManager.refresh(initial, LockModeType.PESSIMISTIC_WRITE);
         OrderItem item = initial;
-        if (item.getStatus() != OrderItemStatus.PAID || item.getClazz().getStatus() != ClassStatus.STOPPED
+        if (item.getStatus() != OrderItemStatus.PAID
                 || item.getSchedule() == null || item.getSchedule().getStatus() != ScheduleStatus.CANCELED) {
             return;
         }
-        paymentService.refundOrderForAdmin(item);
+        String reason = item.getClazz().getStatus() == ClassStatus.STOPPED
+                ? "클래스 판매 중지에 따른 전액 환불" : "강사 회차 취소에 따른 전액 환불";
+        paymentService.refundCanceledSchedule(item, reason);
         alarmService.send(item.getOrder().getUser(), AlarmType.CLASS,
                 item.getClassTitle() + " 클래스의 예약이 취소되어 전액 환불되었습니다.", "/my/orders");
     }

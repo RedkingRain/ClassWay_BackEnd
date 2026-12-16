@@ -4,8 +4,11 @@ import com.greenproject.classway.dto.TutorProfileResponse;
 import com.greenproject.classway.dto.TutorProfileUpdateRequest;
 import com.greenproject.classway.entity.Tutor;
 import com.greenproject.classway.entity.User;
+import com.greenproject.classway.exceptions.AuthorizationFailureException;
 import com.greenproject.classway.exceptions.ResourceNotFoundException;
 import com.greenproject.classway.global.TutorApprovalStatus;
+import com.greenproject.classway.global.UserRole;
+import com.greenproject.classway.global.UserState;
 import com.greenproject.classway.repository.TutorRepository;
 import com.greenproject.classway.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -40,10 +43,13 @@ public class TutorProfileService {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 회원입니다."));
+        if (user.getRole() != UserRole.TUTOR || user.getStatus() != UserState.ACTIVE) {
+            throw new AuthorizationFailureException("승인된 활성 강사 계정만 이용할 수 있습니다.");
+        }
         Tutor tutor = tutorRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("강사 정보를 찾을 수 없습니다."));
         if (tutor.getApprovalStatus() != TutorApprovalStatus.APPROVED) {
-            throw new com.greenproject.classway.exceptions.AuthorizationFailureException("승인된 강사만 이용할 수 있습니다.");
+            throw new AuthorizationFailureException("승인된 강사만 이용할 수 있습니다.");
         }
         return tutor;
     }
