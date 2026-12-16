@@ -122,6 +122,8 @@ public class PaymentDto {
         private TossCard card;
         private TossEasyPay easyPay;
         private TossFailure failure;
+        private String code;                      // 토스 오류 응답 최상위 에러 코드 (예: ALREADY_PROCESSED_PAYMENT)
+        private String message;                   // 토스 오류 응답 최상위 에러 메시지
         private List<TossCancelResponse.TossCancelDetail> cancels; // 취소 이력 목록
 
         @Getter @Setter @NoArgsConstructor @AllArgsConstructor

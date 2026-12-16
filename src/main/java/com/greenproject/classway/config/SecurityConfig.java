@@ -99,8 +99,8 @@ public class SecurityConfig {
                     // 비로그인도 볼 수 있는 약관 조회 API
                     .requestMatchers(HttpMethod.GET, "/terms/**")
                     .permitAll()
-                    // ALB 헬스 체크 허용
-                    .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                    // ALB 헬스 체크 허용 (readiness 프로브 전환 호환)
+                    .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/readiness").permitAll()
                     // 강사 신청·재신청 조회 및 제출은 로그인 회원 허용, 나머지 강사 API는 TUTOR 권한 필요
                     .requestMatchers("/tutor/application", "/tutor/application/**").authenticated()
                     .requestMatchers("/tutor/**").hasRole("TUTOR")
