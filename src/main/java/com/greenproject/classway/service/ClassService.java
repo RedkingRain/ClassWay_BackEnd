@@ -126,13 +126,19 @@ public class ClassService {
         long studentCount = reservationRepository.countByClazz_ClassIdAndStatusIn(
                 classId, List.of(ReservationStatus.RESERVED, ReservationStatus.COMPLETED));
 
-        // 6. 오프라인 최대 정원 (온라인은 null)
+        // 6. 오프라인 최대 정원과 진행 시간 (온라인은 null)
         boolean isOnline = clazz.getClassType() == ClassType.ONLINE;
         Integer maxCapacity = null;
         if (!isOnline) {
-            maxCapacity = classScheduleRepository.findTopByClazz_ClassIdOrderByCapacityDesc(classId)
-                    .map(ClassSchedule::getCapacity)
+            ClassSchedule schedule = classScheduleRepository.findTopByClazz_ClassIdOrderByCapacityDesc(classId)
                     .orElse(null);
+            if (schedule != null) {
+                maxCapacity = schedule.getCapacity();
+                // 오프라인은 강의가 없어서 회차 진행 시간을 씀
+                if (schedule.getRunningTime() != null) {
+                    totalSeconds = schedule.getRunningTime().toSecondOfDay();
+                }
+            }
         }
 
         // 7. 이미 수강 중인지 — 로그인했고 온라인 클래스일 때만 확인
