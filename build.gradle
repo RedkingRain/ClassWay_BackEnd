@@ -58,7 +58,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
 	// AWS S3 (운영 파일 저장소)
-	implementation platform('software.amazon.awssdk:bom:2.60.4')
+	implementation platform('software.amazon.awssdk:bom:2.61.4')
 	implementation 'software.amazon.awssdk:s3'
 
 	// 테스트용 인메모리 DB
